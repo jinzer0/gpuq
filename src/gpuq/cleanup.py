@@ -1,7 +1,8 @@
 """Daily retention cleanup (PLAN §14): finished jobs older than ``job_retention_days`` lose
 their DB rows and job directory (logs included, via ``Executor.cleanup``). VRAM profiles are
 never deleted. A job whose directory cannot be removed (e.g. remote host unreachable) keeps
-its rows and is retried on the next run."""
+its rows and is retried on the next run. Remote hosts are also swept by age through their
+agent (``sweep_hosts``)."""
 
 from __future__ import annotations
 
@@ -44,7 +45,25 @@ def run(mgr: JobManager, now: float | None = None) -> int:
             removed += 1
     if removed:
         log.info("cleanup removed %d expired job(s)", removed)
+    sweep_hosts(mgr)
     return removed
+
+
+def sweep_hosts(mgr: JobManager) -> None:
+    """Age-based sweep on hosts whose executor supports it (remote agents): removes finished
+    job dirs and ``failed/`` attempt dirs older than the retention, including ones whose DB
+    rows are already gone. Running/unknown jobs are never touched (the agent checks)."""
+    days = mgr.config.storage.job_retention_days
+    for host, ex in sorted(mgr.executors.items()):
+        sweep = getattr(ex, "cleanup_older_than", None)
+        if sweep is None or host in mgr.host_errors:
+            continue
+        try:
+            gone = sweep(days)
+            if gone:
+                log.info("cleanup on %s removed %d old job dir(s)", host, len(gone))
+        except Exception as e:  # noqa: BLE001 - retried on the next daily run
+            log.warning("age-based cleanup on %s failed: %s", host, e)
 
 
 def maybe_run(mgr: JobManager, now: float | None = None) -> int | None:

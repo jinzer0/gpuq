@@ -165,7 +165,7 @@ DEFAULT_HOSTS: dict[str, Any] = {
     "rtx5090": {
         "type": "ssh",
         "hostname": "rtx5090",
-        "safety_buffer_mib": 3072,
+        "safety_buffer_mib": 1024,
         "gpus": [{"physical_index": 0, "model": "RTX5090"}],
     },
 }

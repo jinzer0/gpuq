@@ -15,7 +15,8 @@ import signal as signal_mod
 import threading
 import time
 from collections.abc import Callable, Iterable, Sequence
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import wait as wait_futures
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -46,6 +47,8 @@ from gpuq.database import Database
 from gpuq.monitor import profiler
 from gpuq.monitor.metrics import MetricsRecorder
 from gpuq.recovery import oom, reconcile
+
+LAUNCH_INLINE_WAIT_S = 2.0  # normal launches finish inside one tick
 
 log = logging.getLogger("gpuq.manager")
 
@@ -118,6 +121,10 @@ class JobManager:
         self._pool = ThreadPoolExecutor(
             max_workers=max(1, len(self.backends)), thread_name_prefix="gpuq-poll"
         )
+        # Launches run off the tick thread: a slow shim start (up to ~5 min) must not hold
+        # ``self.lock``. Results are applied by the tick thread (``_collect_launches``).
+        self._launch_pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="gpuq-launch")
+        self._launching: dict[int, tuple[Future[Any], float]] = {}
         self.metrics = MetricsRecorder(
             db, config.monitoring.metrics_interval_s, config.monitoring.metrics_retention_days
         )
@@ -250,6 +257,7 @@ class JobManager:
                 self.recovering = False
                 log.info("recovery complete; placements enabled")
             else:
+                self._collect_launches()
                 self._check_active(now)
             self._schedule_pass()
             self._housekeeping(now)
@@ -258,6 +266,8 @@ class JobManager:
 
     def _check_active(self, now: float) -> None:
         for job in self.db.list_jobs(states=ACTIVE_STATES):
+            if job.id in self._launching:
+                continue  # launch in flight: the executor's view is not final yet
             try:
                 reconcile.check_job(self, job, now)
             except Exception:  # noqa: BLE001
@@ -865,8 +875,36 @@ class JobManager:
         # finished as a new attempt (e.g. rotate the old job dir). It never calls ``cleanup``
         # here: that would delete the OOM logs.
         env = self.launch_env(job, gpus)
+        fut = self._launch_pool.submit(executor.launch, job, gpus, env)
+        fut.add_done_callback(lambda _f: self.wake())
+        self._launching[job.id] = (fut, now)
+        wait_futures([fut], timeout=LAUNCH_INLINE_WAIT_S)
+        if fut.done():
+            self._finish_launch(job.id)
+        else:
+            self.db.add_event(
+                job.id,
+                now,
+                "launching",
+                None,
+                None,
+                "job start is slow; waiting in the background (reservation kept)",
+            )
+
+    def _collect_launches(self) -> None:
+        for job_id in [j for j, (f, _) in self._launching.items() if f.done()]:
+            try:
+                self._finish_launch(job_id)
+            except Exception:  # noqa: BLE001
+                log.exception("finishing launch of job %s failed", job_id)
+
+    def _finish_launch(self, job_id: int) -> None:
+        fut, started = self._launching.pop(job_id)
+        job = self.db.get_job(job_id)
+        if job is None:
+            return
         try:
-            res = executor.launch(job, gpus, env)
+            res = fut.result()
         except GpuqError as e:
             if e.code == ErrorCode.LAUNCH_FAILED:
                 self.fail_job(job, f"launch failed: {e.message}", event_type="launch_failed")
@@ -876,19 +914,22 @@ class JobManager:
         except Exception as e:  # noqa: BLE001
             self._launch_uncertain(job, e)
             return
-        self.db.transition(
+        gpus = job.assigned
+        job = self.db.transition(
             job.id,
             JobState.STARTING,
-            now,
+            self.now(),
             message=f"launched pid {res.pid} on {','.join(str(g) for g in gpus)}",
             event_type="launched",
-            started_at=now,
-            launched_at=res.launched_at or now,
+            started_at=started,
+            launched_at=res.launched_at or started,
             boot_id=res.boot_id,
             launch_pid=res.pid,
             state_uncertain=False,
         )
         self.notify()
+        if self.db.get_extra(job.id).get("cancel_requested"):  # cancelled mid-launch
+            self._cancel_active(job, self.now())
 
     def _launch_uncertain(self, job: Job, err: Exception) -> None:
         """Launch outcome unknown: keep the reservation, let status checks decide."""
@@ -909,7 +950,17 @@ class JobManager:
             if job.state in TERMINAL_STATES:
                 return "already_finished"
             now = self.now()
-            if job.state in WAITING_STATES:
+            if job.id in self._launching:
+                self.db.update_fields(job.id, cancel_requested=True)
+                self.db.add_event(
+                    job.id,
+                    now,
+                    "cancel_requested",
+                    None,
+                    None,
+                    "cancel requested; will cancel as soon as the launch finishes",
+                )
+            elif job.state in WAITING_STATES:
                 self.db.transition(
                     job.id,
                     JobState.CANCELLED,
@@ -1155,4 +1206,5 @@ class JobManager:
         self.stop_event.set()
         self.wake_event.set()
         self._pool.shutdown(wait=False, cancel_futures=True)
+        self._launch_pool.shutdown(wait=False)
         self.notify()

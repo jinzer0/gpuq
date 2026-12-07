@@ -66,7 +66,7 @@ jobdir = _import_jobdir()
 DEFAULT_JOBS_DIR = "~/.local/share/gpuq/jobs"
 MAX_LINE_CHARS = 2000
 GREP_SCAN_CAP_BYTES = 64 * 1024 * 1024
-SHIM_TIMEOUT_S = 60.0
+SHIM_TIMEOUT_S = 310.0
 CLK_TCK = os.sysconf("SC_CLK_TCK")
 
 
@@ -802,19 +802,26 @@ def cmd_cleanup(a):
         names = sorted(os.listdir(a.jobs_dir))
     except FileNotFoundError:
         names = []
+    # earlier attempts of retried jobs (<jobs_dir>/failed/<id>.a<k>): always finished
+    fdir = jobdir.failed_attempts_dir(a.jobs_dir)
+    try:
+        attempts = sorted(os.listdir(fdir))
+    except FileNotFoundError:
+        attempts = []
+    for n in attempts:
+        d = os.path.join(fdir, n)
+        if not (os.path.isdir(d) and jobdir.is_attempt_dir_name(n)):
+            continue
+        try:
+            rec = jobdir.read_exit(d)
+            finished = rec.finished_at if rec else os.stat(d).st_mtime
+        except Exception:
+            continue
+        if finished < cutoff:
+            shutil.rmtree(d, ignore_errors=True)
     for n in names:
         d = os.path.join(a.jobs_dir, n)
         if not os.path.isdir(d):
-            continue
-        if jobdir.is_attempt_dir_name(n):
-            # rotated attempt of a retried job: always finished; age by its exit record
-            try:
-                rec = jobdir.read_exit(d)
-                finished = rec.finished_at if rec else os.stat(d).st_mtime
-            except Exception:
-                continue
-            if finished < cutoff:
-                shutil.rmtree(d, ignore_errors=True)
             continue
         if not n.isdigit():
             continue

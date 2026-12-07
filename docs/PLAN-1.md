@@ -1,6 +1,6 @@
 # VRAM 기반 Multi-Project GPU Scheduler 구현 계획 (rev.2)
 
-> rev.2 (FROZEN, 2026-12-07): 구현 기준 확정본. 변경은 coordinator 승인 후 부록 A에 기록한다. 구현 분할은 docs/IMPL-PLAN.md 참고.
+> rev.2 (FROZEN, 2026-12-07): 구현 기준 확정본. 변경은 coordinator 승인 후 부록 A에 기록한다. rev.2.1(2026-12-08): 사용자 승인 변경을 본문에 반영하고 부록 B에 기록했다. 구현 분할은 docs/IMPL-PLAN.md 참고.
 
 ## 1. 프로젝트 개요
 
@@ -175,7 +175,7 @@ Reserved = Estimated Peak × (1 + margin)      # margin 기본 0.10
 ```
 
 - `--vram`은 **GPU당** 예상 Peak. 작업별 `--margin`으로 마진을 조정한다.
-- **vLLM 등 시작 시 메모리를 미리 잡는 작업**은 Peak가 설정값과 같으므로 `--margin 0`을 권장한다. 또한 `gpu_memory_utilization`은 GPU 전체 용량에 대한 비율이라 GPU 모델마다 절대량이 달라지므로 `--host`로 Host를 고정한다. (구현 전 사용 중인 vLLM 버전의 정확한 동작을 확인한다.)
+- **vLLM 등 시작 시 메모리를 미리 잡는 작업**은 Peak가 설정값과 같으므로 `--margin 0`을 권장한다. 또한 `gpu_memory_utilization`은 GPU 전체 용량에 대한 비율이라 GPU 모델마다 절대량이 달라지므로 `--host`로 Host를 고정한다. 표준값(rev.2.1): B200은 `gpu_memory_utilization=0.96` + `--vram 172G`, RTX 5090은 `gpu_memory_utilization=0.94` + `--vram 30G`. util은 vLLM 예산(total × util)이 선언값을 넘지 않도록 내림한 값이다.
 
 ### 7.3 실질 가용 VRAM
 
@@ -545,7 +545,7 @@ Agent가 "왜 안 도는지" 확인하려고 반복 조회하지 않도록 한�
 
 ### 13A.6A 짧은 테스트용 동기 실행 (`gpuq run`)
 
-- `gpuq run [submit 옵션] -- COMMAND`: 제출 → 대기 → 실행 → 출력 스트리밍을 한 번에 수행하고, **작업의 종료 코드를 그대로 반환**한다. "import가 되는지", "1 step만 돌려보기" 같은 짧은 확인용이다.
+- `gpuq run [submit 옵션] -- COMMAND`: 제출 → 대기 → 실행 → 출력 스트리밍을 한 번에 수행하고, **`gpuq wait`와 같은 종료 코드**를 반환한다: 0 COMPLETED, 1 실패(FAILED/OOM/CANCELLED), 2 timeout. 작업의 실제 종료 코드는 출력과 `gpuq show ID`에 표시한다(rev.2.1). "import가 되는지", "1 step만 돌려보기" 같은 짧은 확인용이다.
 - 스케줄링은 일반 작업과 동일하다(예약, 배치, 기아 방지 규칙 모두 적용). 즉시 배치가 불가하면 대기 이유를 stderr에 표시하며 기다린다.
 - Agent의 Bash 도구 제한(최대 10분)을 고려하여 **짧은 작업 전용**임을 도움말에 명시한다. 기본 `--timeout 9m`; 시간이 초과되면 작업은 계속 실행되도록 두고 Job ID와 `gpuq wait` 안내를 출력한 뒤 종료 코드 2로 끝난다.
 - Ctrl-C(SIGINT)는 대기만 중단하고 작업은 취소하지 않는다. 취소는 `gpuq cancel`로만 한다.
@@ -639,7 +639,7 @@ hosts:
     agent_path: ~/.local/bin/gpuq-agent
     gpus:
       - {physical_index: 0, model: RTX5090}
-    safety_buffer_mib: 3072      # 다른 사용자의 데스크톱 세션이 있음
+    safety_buffer_mib: 1024      # 데스크톱 세션 사용량이 작음. vLLM --vram 30G가 들어갈 여유 확보(rev.2.1)
 
 scheduler:
   placement_policy: unified_pool     # unified_pool | local_first
@@ -830,7 +830,7 @@ Agent가 상태 확인을 반복하지 않는 것이 가장 큰 가치이므로,
 | Startup Stagger | 같은 GPU에서 기동 중인 작업이 있으면 다음 작업 시작 보류, 안정화/최대 대기 후 해제, 다른 GPU 영향 없음 |
 | 비밀 값 / 로그 | 마스킹 대상 변수가 모든 출력에서 가려짐, 로그 크기 상한 동작, `\r` 진행 바 정리 |
 | 업그레이드 / 정리 | 옛 `format_version` 상태 파일 읽기, 모르는 버전은 예약 유지, 30일 정리 후 프로파일 보존 |
-| `gpuq run` | 종료 코드 전달, timeout 시 작업 유지 + 종료 코드 2, Ctrl-C가 작업을 취소하지 않음 |
+| `gpuq run` | 종료 코드 규약(0 완료 / 1 실패, 실제 코드는 출력에 표시), timeout 시 작업 유지 + 종료 코드 2, Ctrl-C가 작업을 취소하지 않음 |
 | External Process | 외부 증가 시 재계산·배치 중단, 외부 프로세스 종료 0건 |
 | Recovery | **systemd 없이** 데몬 재시작 시 작업 유지, boot_id 판단, 예약 복구, 중복 실행 0건 |
 | OOM | 패턴 판정, oom_peak 분리, 재시도 정책(기본/--no-retry/횟수), 설정 불변 |
@@ -915,3 +915,14 @@ Profiling Run과 유사 실험 추정, 단계별 VRAM 프로파일링, 동적 �
 | 순서 | Agent 연동(Phase 3)을 원격(Phase 5)보다 앞으로 |
 | Agent 친화 | §13A 신설: CLI가 단일 출처인 자기 설명형 `gpuq`/`help`(+`--json`, `agents`), 오류 코드+hint, 공통 종료 코드, `explain`, `--dry-run`, 토큰 절약형 조회, `agent-setup`(CLAUDE.md/AGENTS.md 마커 블록). CLAUDE.md에는 짧은 포인터만 둠. §1.2A로 "Agent 우선 인터페이스"를 목표로 격상, 명령어/출력 설계 규칙(§13A.1a/b) 추가 |
 | 사용자 범위 | tmluser3 단독, 소켓 0600 |
+
+## 부록 B. rev.2.1 승인 변경 (2026-12-08)
+
+| 구분 | 변경 |
+|---|---|
+| `gpuq run` | 작업의 실제 종료 코드 대신 `wait`와 같은 규약(0/1/2)을 반환한다. 실제 코드는 출력과 `show`에 표시한다 (§13A.6A) |
+| OOM 재시도 | 재시도는 같은 job ID를 쓴다. 이전 시도의 작업 디렉터리는 `jobs/failed/<id>.a<k>`로 옮긴다. `failed/` 아래는 모두 끝난 시도라 통째로 지워도 된다. 30일 정리 대상에도 포함한다 |
+| 작업 시작 대기 | shim이 작업을 시작할 때까지 최대 5분 기다린다(이전 30초). 시작은 데몬 tick 밖(백그라운드)에서 진행하므로 그동안 제출·취소·배치는 막히지 않는다. 예약은 결과가 나올 때까지 유지하고, 그사이 취소하면 시작 직후 취소한다 |
+| 원격 정리 | 하루 한 번 정리 시 작업별 삭제에 더해 각 원격 Host에서 `gpuq-agent cleanup --older-than-days 30`을 실행한다(DB 행이 없어진 디렉터리, `failed/` 포함). 실행 중이거나 상태를 모르는 작업은 지우지 않는다 |
+| vLLM 표준값 | B200: util 0.96 + `--vram 172G`, RTX 5090: util 0.94 + `--vram 30G` (§7.2). 이를 위해 rtx5090 안전 여유분을 3072 → 1024 MiB로 낮춘다 |
+| 비밀 값 | `spec.json`(0600)이 정리 전까지 env(비밀 포함)를 보관하는 것은 허용한다 |

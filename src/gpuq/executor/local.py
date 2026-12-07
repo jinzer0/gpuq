@@ -30,7 +30,7 @@ from gpuq.executor import logs, process
 from gpuq.executor.envpolicy import build_launch_env
 
 SHIM_PATH = Path(__file__).with_name("shim.py")
-LAUNCH_TIMEOUT_S = 35.0
+LAUNCH_TIMEOUT_S = 310.0  # shim waits up to INVOKER_TIMEOUT_S (300 s) for the job to start
 _POLL_S = 0.05
 
 _KNOWN_ERRORS = (OSError, ValueError, TypeError, KeyError)

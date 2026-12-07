@@ -63,7 +63,7 @@ GPU_SELECTION_VARS = frozenset(
 
 SHIM_LOG = "shim.log"
 TRUNC_SUFFIX = ".truncated"
-INVOKER_TIMEOUT_S = 30.0
+INVOKER_TIMEOUT_S = 300.0
 _COPY_CHUNK = 1 << 20
 
 

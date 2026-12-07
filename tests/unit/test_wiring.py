@@ -95,9 +95,9 @@ def test_retry_aware_rotates_only_finished_runs():
 def test_rotate_job_dir(tmp_path):
     d = tmp_path / "7"
     d.mkdir()
-    assert jobdir.rotate_job_dir(str(tmp_path), 7).endswith("7.a1")
+    assert jobdir.rotate_job_dir(str(tmp_path), 7).endswith("failed/7.a1")
     d.mkdir()
-    assert jobdir.rotate_job_dir(str(tmp_path), 7).endswith("7.a2")
+    assert jobdir.rotate_job_dir(str(tmp_path), 7).endswith("failed/7.a2")
     assert [Path(p).name for p in jobdir.attempt_dirs(str(tmp_path), 7)] == ["7.a1", "7.a2"]
     assert jobdir.rotate_job_dir(str(tmp_path), 7) is None
     assert jobdir.is_attempt_dir_name("7.a2") and not jobdir.is_attempt_dir_name("7")
@@ -117,7 +117,7 @@ def _finished_dir(jobs, name, finished_at):
     d = jobs / name
     d.mkdir(parents=True)
     rec = jobdir.ExitRecord(
-        job_id=int(name.split(".")[0]), exit_code=0, signal=None, finished_at=finished_at
+        job_id=int(Path(name).name.split(".")[0]), exit_code=0, signal=None, finished_at=finished_at
     )
     jobdir.write_json_atomic(str(d / jobdir.EXIT_FILE), rec)
     return d
@@ -127,11 +127,11 @@ def test_agent_rotate_and_cleanup_attempts(tmp_path):
     jobs = tmp_path / "jobs"
     _finished_dir(jobs, "9", 1.0)
     rc, out = _agent(jobs, "rotate", "--job-id", "9")
-    assert rc == 0 and out["rotated"].endswith("9.a1")
+    assert rc == 0 and out["rotated"].endswith("failed/9.a1")
     _finished_dir(jobs, "9", 1.0)
     rc, out = _agent(jobs, "cleanup", "--job-id", "9")
-    assert rc == 0 and not os.listdir(jobs)
-    _finished_dir(jobs, "4.a1", 1.0)  # old attempt
-    _finished_dir(jobs, "5.a1", 4e9)  # recent attempt (far future)
+    assert rc == 0 and os.listdir(jobs) == ["failed"] and not os.listdir(jobs / "failed")
+    _finished_dir(jobs, "failed/4.a1", 1.0)  # old attempt
+    _finished_dir(jobs, "failed/5.a1", 4e9)  # recent attempt (far future)
     rc, out = _agent(jobs, "cleanup", "--older-than-days", "30")
-    assert rc == 0 and sorted(os.listdir(jobs)) == ["5.a1"]
+    assert rc == 0 and sorted(os.listdir(jobs / "failed")) == ["5.a1"]

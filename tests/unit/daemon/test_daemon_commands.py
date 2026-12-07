@@ -53,11 +53,19 @@ def test_too_many_gpus_for_remote_pinned_host(env):
 
 
 def test_capacity_check_uses_each_hosts_buffer(env):
-    # rtx5090: 32607 - 3072 = 29535 usable
+    # rtx5090: 32607 - 1024 = 31583 usable
     with pytest.raises(GpuqError) as e:
         env.submit(project="remote-ok", host="rtx5090", vram_mib=29_000)  # reserved 31900
     assert e.value.code == ErrorCode.VRAM_EXCEEDS_CAPACITY
     assert env.submit(project="remote-ok", host="rtx5090", vram_mib=25_000)["started"]
+
+
+def test_standard_vllm_full_gpu_settings_fit(env):
+    # documented vLLM settings: RTX 5090 --vram 30G, B200 --vram 172G, both with --margin 0
+    r = env.submit(project="remote-ok", host="rtx5090", vram_mib=30 * 1024, margin=0.0)
+    assert r["started"] and r["reserved_vram_mib"] == 30 * 1024
+    r = env.submit(host="local", vram_mib=172 * 1024, margin=0.0)
+    assert r["started"] and r["reserved_vram_mib"] == 172 * 1024
 
 
 def test_margin_zero_and_custom_margin(env):

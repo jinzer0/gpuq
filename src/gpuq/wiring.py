@@ -5,7 +5,7 @@
 
 Adapters added here:
 * ``RetryAwareExecutor`` — a retried job reuses its id; before relaunching, the finished
-  previous run's directory is rotated to ``<id>.a<k>`` (logs kept, launch not mistaken for a
+  previous run's directory is rotated to ``failed/<id>.a<k>`` (logs kept, launch not mistaken for a
   duplicate). See ``gpuq.contracts.jobdir.rotate_job_dir``.
 * ``RemoteProjectExecutor`` — PLAN §9.3: maps the submitter's cwd/python to the project's
   remote paths and never forwards host-specific local env (PATH, CONDA_*, HOME, ...); the

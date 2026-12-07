@@ -56,8 +56,10 @@ All GPU experiments must be submitted through the centralized gpuq scheduler.
 - Use --idempotency-key when a submit might be retried.
 - vLLM budgets total_GPU_memory x gpu_memory_utilization per instance (default 0.92) and fails
   at startup if free memory is below that. For vLLM jobs always set gpu_memory_utilization
-  explicitly; declare --vram = total GPU memory x utilization (B200 ~ 179G x util,
-  RTX 5090 ~ 31.8G x util), use --margin 0 and pin --host.
+  explicitly, use --margin 0 and pin --host. Standard full-GPU settings:
+    B200     (--host local):   gpu_memory_utilization=0.96  --vram 172G
+    RTX 5090 (--host rtx5090): gpu_memory_utilization=0.94  --vram 30G
+  For a smaller share, --vram = total GPU memory x utilization (B200 179G, RTX 5090 31.8G).
   The same applies to other jobs that preallocate memory.
 
 ## Waiting
@@ -80,8 +82,8 @@ _SUBMIT_COMMON_MISTAKES = [
     "forgetting `--` before the command (everything after `--` is run verbatim)",
     "--vram without a unit (use 40G, 512M); it is the peak per GPU, not the total",
     "picking GPU indices or exporting CUDA_VISIBLE_DEVICES yourself (gpuq assigns GPUs)",
-    "vLLM: set gpu_memory_utilization explicitly, --vram = total GPU memory x utilization "
-    "(B200 ~179G, RTX 5090 ~31.8G), --margin 0 and pin --host",
+    "vLLM: set gpu_memory_utilization explicitly, --margin 0, pin --host; full GPU: "
+    "B200 util 0.96 + --vram 172G, RTX 5090 util 0.94 + --vram 30G",
     "re-submitting after a lost reply without --idempotency-key creates a duplicate job",
 ]
 
@@ -461,7 +463,7 @@ def render_quickstart(group: Any, status: dict[str, Any] | None, project: str) -
         "             --idempotency-key K",
         "",
         "RULES   don't pick GPU indices - don't poll - don't shrink batch/model/precision",
-        "        vLLM: set gpu_memory_utilization, --vram = GPU memory x util, --margin 0, pin --host",
+        "        vLLM: --margin 0, pin --host; B200 util 0.96 + --vram 172G, RTX 5090 util 0.94 + --vram 30G",
         "",
         "COMMANDS",
         *_wrap_names(command_names(group), "  "),

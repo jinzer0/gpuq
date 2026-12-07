@@ -135,7 +135,7 @@ def test_oom_auto_retry_keeps_attempt_logs(env):
     s = _json(_gpuq(env["env"], env["cwd"], "show", str(jid), "--json"))
     assert s["state"] == "COMPLETED" and s["retry_count"] == 1
     assert s["reserved_mib_per_gpu"] > 1127  # 1G * 1.1 bumped by 1.25
-    attempts = list((env["home"] / "jobs").glob(f"{jid}.a*"))
+    attempts = list((env["home"] / "jobs" / "failed").glob(f"{jid}.a*"))
     assert len(attempts) == 1
     assert "CUDA out of memory" in (attempts[0] / "stderr").read_text()
 

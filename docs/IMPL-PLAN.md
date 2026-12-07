@@ -212,14 +212,14 @@ docs/contracts.md         # 계약 설명서 (Worker 브리핑용)
 - `gpu_memory_utilization`(기본 **0.92**)은 **인스턴스별 예산 = GPU 전체 메모리 × util** (`v1/worker/utils.py: request_memory`). 같은 GPU의 다른 인스턴스와 무관 → PLAN §7.2 가정(절대량이 GPU 모델마다 다름, Host 고정, `--margin 0`) 확인됨.
 - 기동 시 **물리 free < total × util 이면 즉시 ValueError로 실패**. gpuq는 effective free ≥ 예약일 때만 배치하므로, `--vram`을 `total × util` 이상으로 선언하면 이 검사는 통과한다.
 - KV cache = 요청량 − 프로파일링으로 측정한 비-KV 메모리. 프로파일링 중 **같은 GPU의 다른 프로세스가 메모리를 해제하면 assert로 실패**하고(`gpu_worker.py` "Error in memory profiling"), 다른 프로세스가 할당하면 측정이 오염된다 → PLAN §8.6 기동 시차의 근거 확인. 단, 기동 시차는 "다른 작업 종료로 인한 해제"까지는 막지 못한다(한계로 기록, 발생 시 실패 → 일반 재시도 정책 적용 대상 아님. Agent가 판단).
-- Agent 정책(`gpuq help agents`)에 추가할 내용: vLLM 작업은 `gpu_memory_utilization`을 **반드시 명시**하고(기본 0.92면 B200에서 약 165G), `--vram`은 `total × util`(B200: 179G × util, RTX 5090: 31.8G × util), `--margin 0`, `--host` 고정.
+- Agent 정책(`gpuq help agents`)에 추가할 내용: vLLM 작업은 `gpu_memory_utilization`을 **반드시 명시**하고(기본 0.92면 B200에서 약 165G), `--vram`은 `total × util`(B200: 179G × util, RTX 5090: 31.8G × util), `--margin 0`, `--host` 고정. 표준값(2026-12-08): B200 util 0.96 + `--vram 172G`, RTX 5090 util 0.94 + `--vram 30G`.
 
 ## 부록 B. 구현 결과와 PLAN-1 대비 차이 (2026-12-07, Step 4)
 
 ### B.1 PLAN-1과 다르게 구현된 부분
 PLAN-1.md는 FROZEN이므로 차이는 여기에만 기록한다.
-- **`gpuq run` 종료 코드**: 작업의 실제 종료 코드를 그대로 전달하지 않는다. 0(COMPLETED) / 1(실패) / 2(timeout, 작업 유지)이고, 실제 종료 코드는 `gpuq show ID`에서 확인한다. 이유: `wait`와 같은 규약을 써서 Agent가 해석해야 할 코드를 줄인다.
-- **OOM 재시도 시 job 디렉터리 회전**: 재시도는 같은 job ID를 쓴다. 다시 실행하기 전에 이전 실행의 디렉터리를 `<id>.a<k>`로 옮긴다(`wiring.RetryAwareExecutor`, `jobdir.rotate_job_dir`). 이전 시도의 로그는 보존된다. 정리(30일, cancel/cleanup) 시 회전된 디렉터리도 함께 삭제한다.
+- **`gpuq run` 종료 코드** (2026-12-08 사용자 승인, PLAN-1 rev.2.1 반영): 작업의 실제 종료 코드를 그대로 전달하지 않는다. 0(COMPLETED) / 1(실패) / 2(timeout, 작업 유지)이고, 실제 종료 코드는 `gpuq show ID`에서 확인한다. 이유: `wait`와 같은 규약을 써서 Agent가 해석해야 할 코드를 줄인다.
+- **OOM 재시도 시 job 디렉터리 회전**: 재시도는 같은 job ID를 쓴다. 다시 실행하기 전에 이전 실행의 디렉터리를 `jobs/failed/<id>.a<k>`로 옮긴다(2026-12-08: 한곳에 모아 지우기 쉽게)(`wiring.RetryAwareExecutor`, `jobdir.rotate_job_dir`). 이전 시도의 로그는 보존된다. 정리(30일, cancel/cleanup) 시 회전된 디렉터리도 함께 삭제한다.
 - **원격 실행 환경 매핑** (§9.3 구체화, `wiring.RemoteProjectExecutor`):
   - 명령 맨 앞의 `python`/`python3`는 프로젝트의 원격 `python`으로 바꾼다.
   - cwd는 로컬 `working_directory` 기준 상대 경로를 원격 `working_directory`에 붙인다. 로컬 경로 밖이면 원격 `working_directory`를 그대로 쓴다.
@@ -228,8 +228,8 @@ PLAN-1.md는 FROZEN이므로 차이는 여기에만 기록한다.
 - **quickstart 문구**: Agent 실사용 피드백을 반영했다. CUDA context(~0.5–1G) 포함 안내, effective free 정의, 실제 host 목록, `--margin` 의미, local 작업이 제출자의 env/cwd를 쓴다는 설명을 추가했다(60줄 상한 유지).
 
 ### B.2 알려진 한계 (구현 후)
-- 로컬 launch 응답 timeout(35s) 뒤에 작업이 늦게 시작될 수 있다(복구 루프가 상태를 맞춘다).
-- `spec.json`(0600)은 cleanup 전까지 env(비밀 포함)를 보관한다.
+- ~~로컬 launch 응답 timeout(35s)~~ → 해결(2026-12-08): shim 시작을 최대 5분 기다리고, launch는 데몬 tick 밖에서 실행한다. 단, 시작이 진행 중일 때 데몬이 재시작되면 복구 루프가 `gone`으로 보고 다시 대기열에 넣을 수 있다(shim의 meta.json 멱등성 검사로 대부분 막히지만 경합 여지가 있음).
+- `spec.json`(0600)은 cleanup 전까지 env(비밀 포함)를 보관한다. 사용자가 허용함(2026-12-08).
 - 로컬 cancel은 `meta.json`을 읽을 수 없을 때도 True를 반환한다.
 - 작업이 STARTING에서 RUNNING으로 바뀌는 것은 "VRAM 관측 또는 30초"이다. VRAM이 관측된 뒤에도 잠시 STARTING으로 보일 수 있다.
 - vLLM 프로파일링 중 같은 GPU의 다른 작업이 종료해 메모리를 해제하면 vLLM이 실패할 수 있다(A.2).
@@ -250,3 +250,6 @@ PLAN-1.md는 FROZEN이므로 차이는 여기에만 기록한다.
 | 4개 이상 프로젝트 동시 사용, baseline 대비 활용률 개선 | ⬜ 미검증 | 운영 데이터 필요. baseline 로깅은 진행 중(A.1) |
 
 테스트: `uv run pytest` 687 passed, ruff clean.
+
+### B.4 2026-12-08 후속 변경
+PLAN-1 부록 B 참고: `failed/` 시도 디렉터리, 작업 시작 대기 5분(백그라운드 launch), 원격 Host 날짜 기준 정리(`cleanup.sweep_hosts`), vLLM 표준값과 rtx5090 안전 여유분 1024 MiB.

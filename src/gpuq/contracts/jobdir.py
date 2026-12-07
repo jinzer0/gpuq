@@ -149,16 +149,25 @@ def read_exit(job_dir: str) -> ExitRecord | None:
 # --------------------------------------------------------------------------- attempts
 #
 # A retried job (OOM auto-retry or `gpuq retry`) reuses its job id. Before relaunching, the
-# previous run's directory ``<id>`` is renamed to ``<id>.a<k>`` (k = 1, 2, ...) so its logs
+# previous run's directory ``<id>`` is moved to ``failed/<id>.a<k>`` (k = 1, 2, ...) so its logs
 # survive and the launch is not mistaken for a duplicate. Attempt dirs are never scanned
 # for attribution (non-numeric names) and are removed together with the job on cleanup.
 
 
+FAILED_ATTEMPTS_DIR = "failed"  # <jobs_dir>/failed/<id>.a<k>: earlier attempts of retried jobs
+
+
+def failed_attempts_dir(jobs_dir: str) -> str:
+    return os.path.join(jobs_dir, FAILED_ATTEMPTS_DIR)
+
+
 def attempt_dirs(jobs_dir: str, job_id: int) -> list[str]:
-    """Paths of rotated attempt dirs of ``job_id``, oldest first."""
+    """Paths of rotated attempt dirs of ``job_id`` (under ``<jobs_dir>/failed``), oldest
+    first."""
+    base = failed_attempts_dir(jobs_dir)
     prefix = f"{int(job_id)}.a"
     try:
-        names = os.listdir(jobs_dir)
+        names = os.listdir(base)
     except FileNotFoundError:
         return []
     found = [
@@ -166,19 +175,22 @@ def attempt_dirs(jobs_dir: str, job_id: int) -> list[str]:
         for n in names
         if n.startswith(prefix) and n[len(prefix) :].isdigit()
     ]
-    return [os.path.join(jobs_dir, n) for _, n in sorted(found)]
+    return [os.path.join(base, n) for _, n in sorted(found)]
 
 
 def rotate_job_dir(jobs_dir: str, job_id: int) -> str | None:
-    """Rename ``<jobs_dir>/<id>`` to the next ``<id>.a<k>``; return the new path, or None if
-    there is nothing to rotate. The caller must have verified the run is finished."""
+    """Move ``<jobs_dir>/<id>`` to the next ``<jobs_dir>/failed/<id>.a<k>``; return the new
+    path, or None if there is nothing to rotate. The caller must have verified the run is
+    finished. Everything under ``failed/`` is a finished earlier attempt and safe to delete."""
     src = os.path.join(jobs_dir, str(int(job_id)))
     if not os.path.isdir(src):
         return None
+    base = failed_attempts_dir(jobs_dir)
+    os.makedirs(base, mode=0o700, exist_ok=True)
     k = len(attempt_dirs(jobs_dir, job_id)) + 1
-    while os.path.exists(f"{src}.a{k}"):
+    while os.path.exists(os.path.join(base, f"{int(job_id)}.a{k}")):
         k += 1
-    dst = f"{src}.a{k}"
+    dst = os.path.join(base, f"{int(job_id)}.a{k}")
     os.rename(src, dst)
     return dst
 

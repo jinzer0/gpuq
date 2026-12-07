@@ -69,7 +69,7 @@ gpuq help <command> | gpuq help --json | gpuq help agents
 
 Every command supports `--json` (or `GPUQ_OUTPUT=json`). Errors print `error[CODE]: …` plus a `hint:` line. Exit codes: 0 ok, 1 job failed, 2 timeout, 3 usage, 4 not found, 5 daemon unavailable.
 
-**vLLM:** its budget is `total GPU memory × gpu_memory_utilization` per instance (default 0.92!), and it fails at startup if that much is not free. Always set the utilization explicitly, declare `--vram` = total × util (B200 ≈ 179G, RTX 5090 ≈ 31.8G), use `--margin 0`, and pin `--host`.
+**vLLM:** its budget is `total GPU memory × gpu_memory_utilization` per instance (default 0.92!), and it fails at startup if that much is not free. Always set the utilization explicitly, use `--margin 0`, and pin `--host`. Standard full-GPU settings: **B200** `gpu_memory_utilization=0.96` with `--vram 172G`; **RTX 5090** `gpu_memory_utilization=0.94` with `--vram 30G` (the util values are rounded down so vLLM's budget stays within the declared VRAM). For a smaller share, declare `--vram` = total × util (B200 179G, RTX 5090 31.8G).
 
 ## AI coding agents
 

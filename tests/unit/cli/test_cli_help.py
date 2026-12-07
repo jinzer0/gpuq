@@ -38,7 +38,7 @@ KEY OPTIONS  --gpus N  --vram auto  --after-ok ID,..  --host local  --name N
              --idempotency-key K
 
 RULES   don't pick GPU indices - don't poll - don't shrink batch/model/precision
-        vLLM: set gpu_memory_utilization, --vram = GPU memory x util, --margin 0, pin --host
+        vLLM: --margin 0, pin --host; B200 util 0.96 + --vram 172G, RTX 5090 util 0.94 + --vram 30G
 
 COMMANDS
   agent-setup cancel daemon doctor explain help history jobs logs profiles
@@ -117,8 +117,8 @@ def test_help_agents(cli):
         "total GPU memory x utilization",
         "--margin 0",
         "pin --host",
-        "B200 ~ 179G x util",
-        "RTX 5090 ~ 31.8G x util",
+        "gpu_memory_utilization=0.96 --vram 172G",
+        "gpu_memory_utilization=0.94 --vram 30G",
     ):
         assert needle in " ".join(r.out.split()), needle
 

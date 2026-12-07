@@ -256,6 +256,24 @@ def test_cleanup_keeps_rows_when_executor_cleanup_fails(env):
     assert env.db.get_job(a) is not None
 
 
+def test_cleanup_sweeps_remote_hosts_by_age(env):
+    calls = []
+    env.ex_remote.cleanup_older_than = lambda days: calls.append(days) or [7]
+    cleanup.run(env.mgr)
+    assert calls == [env.config.storage.job_retention_days]
+    # an unreachable host is skipped; a failing sweep never breaks cleanup
+    env.mgr.host_errors["rtx5090"] = "ssh down"
+    cleanup.run(env.mgr)
+    assert len(calls) == 1
+    del env.mgr.host_errors["rtx5090"]
+
+    def boom(days):
+        raise OSError("ssh down")
+
+    env.ex_remote.cleanup_older_than = boom
+    assert cleanup.run(env.mgr) == 0
+
+
 def test_cleanup_runs_at_most_daily(env):
     _finished(env)
     env.clock.advance(40 * 86400)
