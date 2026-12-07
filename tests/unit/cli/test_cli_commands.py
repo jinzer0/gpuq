@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+from types import SimpleNamespace
 
 import pytest
 from cli_fake_daemon import job, status_data
@@ -223,11 +224,24 @@ def test_status_watch_json_ndjson(cli, daemon, monkeypatch):
         if n["i"] >= 2:
             raise KeyboardInterrupt
 
-    monkeypatch.setattr(c.time, "sleep", fake_sleep)
+    # patch only the watch loop's sleep: ``c.time`` is the global time module, and
+    # subprocess.run(timeout=...) (git in default_project) also calls time.sleep
+    monkeypatch.setattr(c, "time", SimpleNamespace(sleep=fake_sleep))
     r = cli("status", "--watch", "--json")
     lines = r.out.splitlines()
     assert r.code == 0 and len(lines) == 2
     assert all(json.loads(x)["daemon"]["pid"] == 4242 for x in lines)
+
+
+def test_interrupt_outside_handled_loops_exits_130(cli, monkeypatch):
+    import gpuq.cli as c
+
+    def boom(*_a, **_k):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(c, "default_project", boom)
+    r = cli("status", "--json")
+    assert r.code == 130 and "interrupted" in r.err
 
 
 def test_status_watch_needs_tty(cli, daemon):

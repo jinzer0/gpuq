@@ -1205,7 +1205,13 @@ def run(argv: list[str] | None = None) -> int:
             cmd_i = head.index(cmd)
             stray = [] if has_sep else _stray(group, cmd, head[cmd_i + 1 :])
             raise _missing_command(cmd, stray)
-        app(args=head, prog_name="gpuq", obj=state, standalone_mode=False)
+        rc = app(args=head, prog_name="gpuq", obj=state, standalone_mode=False)
+        # typer turns a KeyboardInterrupt into Exit(130) and, with standalone_mode=False,
+        # returns that code instead of raising it
+        if isinstance(rc, int) and rc != 0:
+            if rc == INTERRUPTED:
+                o.err("interrupted")
+            return rc
         return 0
     except ExitWith as e:
         return e.code
