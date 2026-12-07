@@ -331,6 +331,7 @@ def status_data(mgr: JobManager, project: str | None = None) -> StatusData:
             c["pending"] += r["n"]
         else:
             c["blocked"] += r["n"]
+    all_counts = counts
     if project is not None:
         counts = {project: counts.get(project, ProjectCounts(running=0, pending=0, blocked=0))}
     totals = {
@@ -343,9 +344,9 @@ def status_data(mgr: JobManager, project: str | None = None) -> StatusData:
         "effective_free_mib": sum(g["effective_free_mib"] for g in rows),
         "gpus_ok": sum(1 for g in rows if g["ok"]),
         "gpus_total": len(rows),
-        "running_jobs": sum(c["running"] for c in counts.values()),
-        "pending_jobs": sum(c["pending"] for c in counts.values()),
-        "blocked_jobs": sum(c["blocked"] for c in counts.values()),
+        "running_jobs": sum(c["running"] for c in all_counts.values()),
+        "pending_jobs": sum(c["pending"] for c in all_counts.values()),
+        "blocked_jobs": sum(c["blocked"] for c in all_counts.values()),
     }
     drains = [
         DrainInfo(

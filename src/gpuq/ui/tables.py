@@ -384,9 +384,10 @@ def render_status(d: dict[str, Any], project: str | None = None) -> list[str]:
     daemon = d.get("daemon", {})
     gpus = d.get("gpus", [])
     counts = d.get("project_counts", {})
-    running = sum(c.get("running", 0) for c in counts.values())
-    pending = sum(c.get("pending", 0) for c in counts.values())
-    blocked = sum(c.get("blocked", 0) for c in counts.values())
+    totals = d.get("totals", {})
+    running = totals.get("running_jobs", sum(c.get("running", 0) for c in counts.values()))
+    pending = totals.get("pending_jobs", sum(c.get("pending", 0) for c in counts.values()))
+    blocked = totals.get("blocked_jobs", sum(c.get("blocked", 0) for c in counts.values()))
     rec = " (recovering: placement paused)" if daemon.get("recovering") else ""
     lines = [
         f"daemon running{rec}: {len(gpus)} GPU(s), {running} running, {pending} pending, {blocked} blocked job(s)"
