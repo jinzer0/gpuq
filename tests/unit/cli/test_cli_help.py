@@ -22,16 +22,20 @@ STATE
   daemon: running
   local:1  free 23.4G, effective free 20.5G of 178.7G
   local:2  free 5.9G, effective free 2.9G of 178.7G
+  (effective free = free - unused reservations - safety buffer: what a new job gets)
   project 'work' (from git/cwd): 0 running, 0 pending
 
 WORKFLOW
-  1. gpuq submit --vram 40G -- python train.py   # --vram = peak VRAM per GPU; `--` is required
+  1. gpuq submit --vram 40G -- python train.py   # `--` is required
+     --vram = peak VRAM per GPU incl. ~0.5-1G CUDA context; reserved = vram x (1 + margin 0.10)
+     local jobs use your current env (PATH/conda: bare `python` works) and cwd; remote: see config
   2. gpuq wait <ID>     run in the background; exit 0=ok 1=failed 2=timeout
   3. gpuq show <ID>     gpuq logs <ID> --tail 50
   Pending too long? gpuq explain <ID>.   Short check (<9m): gpuq run --vram 4G -- python smoke.py
 
-KEY OPTIONS  --gpus N  --vram auto  --after-ok ID,..  --host rtx5090  --name N
-             --margin 0 (vLLM)  --no-retry  --idempotency-key K  --dry-run  --json
+KEY OPTIONS  --gpus N  --vram auto  --after-ok ID,..  --host local  --name N
+             --margin F (extra reserved fraction; 0 for vLLM)  --no-retry  --dry-run  --json
+             --idempotency-key K
 
 RULES   don't pick GPU indices - don't poll - don't shrink batch/model/precision
         vLLM: set gpu_memory_utilization, --vram = GPU memory x util, --margin 0, pin --host

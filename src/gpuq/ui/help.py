@@ -434,20 +434,31 @@ def render_quickstart(group: Any, status: dict[str, Any] | None, project: str) -
             )
         if len(gpus) > 8:
             L.append(f"  ... {len(gpus) - 8} more GPUs (gpuq status)")
+        if gpus:
+            L.append(
+                "  (effective free = free - unused reservations - safety buffer: what a new job gets)"
+            )
         c = status.get("project_counts", {}).get(project) or {}
         L.append(
             f"  project '{project}' (from git/cwd): {c.get('running', 0)} running, {c.get('pending', 0)} pending"
         )
+    hosts = (
+        "|".join(dict.fromkeys(str(g["gpu"]).split(":")[0] for g in (status or {}).get("gpus", [])))
+        or "HOST"
+    )
     L += [
         "",
         "WORKFLOW",
-        "  1. gpuq submit --vram 40G -- python train.py   # --vram = peak VRAM per GPU; `--` is required",
+        "  1. gpuq submit --vram 40G -- python train.py   # `--` is required",
+        "     --vram = peak VRAM per GPU incl. ~0.5-1G CUDA context; reserved = vram x (1 + margin 0.10)",
+        "     local jobs use your current env (PATH/conda: bare `python` works) and cwd; remote: see config",
         "  2. gpuq wait <ID>     run in the background; exit 0=ok 1=failed 2=timeout",
         "  3. gpuq show <ID>     gpuq logs <ID> --tail 50",
         "  Pending too long? gpuq explain <ID>.   Short check (<9m): gpuq run --vram 4G -- python smoke.py",
         "",
-        "KEY OPTIONS  --gpus N  --vram auto  --after-ok ID,..  --host rtx5090  --name N",
-        "             --margin 0 (vLLM)  --no-retry  --idempotency-key K  --dry-run  --json",
+        f"KEY OPTIONS  --gpus N  --vram auto  --after-ok ID,..  --host {hosts}  --name N",
+        "             --margin F (extra reserved fraction; 0 for vLLM)  --no-retry  --dry-run  --json",
+        "             --idempotency-key K",
         "",
         "RULES   don't pick GPU indices - don't poll - don't shrink batch/model/precision",
         "        vLLM: set gpu_memory_utilization, --vram = GPU memory x util, --margin 0, pin --host",
