@@ -199,3 +199,17 @@ docs/contracts.md         # 계약 설명서 (Worker 브리핑용)
 | shim 로직이 B와 C에 중복 | shim은 B 소유의 stdlib 파일 하나로 두고, C는 계약된 shim CLI로만 호출한다. 설치 스크립트가 같은 파일을 원격에 복사한다 |
 | D의 메인 루프와 A/B/C 실제 구현의 불일치 | D는 Protocol+Fake로만 개발, 실제 배선은 Step 3에서 coordinator가 담당 |
 | 5개 병렬 실행의 토큰 비용 | Worker당 범위를 소유 파일로 제한, 검토는 diff 중심 |
+
+---
+
+## 부록 A. Phase 0 확인 결과 (2026-12-07)
+
+### A.1 기준 데이터 로깅
+- `scripts/baseline_log.sh 60`을 백그라운드로 실행 중. 출력: `~/.local/share/gpuq/baseline/{local.csv, rtx5090.csv}` (로컬 GPU 1·2, rtx5090 GPU 0, 1분 간격).
+- rtx5090 GPU UUID: `GPU-4ce68a8b-2e61-7620-a3d0-ed8714a21d30` (로컬과 달리 Allowlist 검증용 UUID를 설정에 추가할 수 있음).
+
+### A.2 vLLM 0.26.0 메모리 동작 (research env 소스 확인)
+- `gpu_memory_utilization`(기본 **0.92**)은 **인스턴스별 예산 = GPU 전체 메모리 × util** (`v1/worker/utils.py: request_memory`). 같은 GPU의 다른 인스턴스와 무관 → PLAN §7.2 가정(절대량이 GPU 모델마다 다름, Host 고정, `--margin 0`) 확인됨.
+- 기동 시 **물리 free < total × util 이면 즉시 ValueError로 실패**. gpuq는 effective free ≥ 예약일 때만 배치하므로, `--vram`을 `total × util` 이상으로 선언하면 이 검사는 통과한다.
+- KV cache = 요청량 − 프로파일링으로 측정한 비-KV 메모리. 프로파일링 중 **같은 GPU의 다른 프로세스가 메모리를 해제하면 assert로 실패**하고(`gpu_worker.py` "Error in memory profiling"), 다른 프로세스가 할당하면 측정이 오염된다 → PLAN §8.6 기동 시차의 근거 확인. 단, 기동 시차는 "다른 작업 종료로 인한 해제"까지는 막지 못한다(한계로 기록, 발생 시 실패 → 일반 재시도 정책 적용 대상 아님. Agent가 판단).
+- Agent 정책(`gpuq help agents`)에 추가할 내용: vLLM 작업은 `gpu_memory_utilization`을 **반드시 명시**하고(기본 0.92면 B200에서 약 165G), `--vram`은 `total × util`(B200: 179G × util, RTX 5090: 31.8G × util), `--margin 0`, `--host` 고정.

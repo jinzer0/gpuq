@@ -326,6 +326,18 @@ class RemoteExecutor:
         except AgentCallError as e:
             raise GpuqError(ErrorCode.INVALID_STATE, e.message, e.hint or None) from e
 
+    def rotate(self, job_id: int) -> str | None:
+        """Move a finished run's directory aside before a retry (agent ``rotate``)."""
+        try:
+            d = self.client.call("rotate", "--job-id", str(job_id), timeout_s=CLEANUP_TIMEOUT_S)
+        except TransportError as e:
+            raise GpuqError(
+                ErrorCode.HOST_UNREACHABLE, f"cannot rotate job {job_id}: {e}", "retry later"
+            ) from e
+        except AgentCallError as e:
+            raise GpuqError(ErrorCode.INVALID_STATE, e.message, e.hint or None) from e
+        return d.get("rotated")
+
     def cleanup_older_than(self, days: float) -> list[int]:
         """Remove finished job directories older than ``days`` (daily retention, PLAN §14)."""
         try:

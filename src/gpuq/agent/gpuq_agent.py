@@ -394,6 +394,9 @@ def _wait_existing(job_dir, job_id, meta_wait, stale_after):
         time.sleep(0.05)
 
 
+HOST_ENV_KEYS = ("HOME", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "TMPDIR", "TZ")
+
+
 def cmd_launch(a):
     job_id = a.job_id
     if job_id <= 0:
@@ -411,12 +414,19 @@ def cmd_launch(a):
         raise AgentError("USAGE", "spec.command must be a non-empty list of strings", "", 2)
     if int(spec_in.get("job_id", job_id)) != job_id:
         raise AgentError("USAGE", "spec.job_id does not match --job-id", "", 2)
-    env = spec_in.get("env") or {}
+    env = {str(k): str(v) for k, v in (spec_in.get("env") or {}).items()}
+    # Host-specific basics come from the remote login environment, never from the
+    # submitter's machine (PLAN 9.3); the daemon does not send them.
+    for k in HOST_ENV_KEYS:
+        if k not in env and k in os.environ:
+            env[k] = os.environ[k]
+    if "PATH" not in env:
+        env["PATH"] = os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin")
     spec = jobdir.ShimSpec(
         job_id=job_id,
         command=cmd,
         cwd=str(spec_in.get("cwd") or "."),
-        env={str(k): str(v) for k, v in env.items()},
+        env=env,
         gpu_indices=[int(i) for i in spec_in.get("gpu_indices", [])],
         log_max_bytes=int(spec_in.get("log_max_bytes", jobdir.ShimSpec.log_max_bytes)),
     )
@@ -751,6 +761,21 @@ def cmd_logs(a):
 # --------------------------------------------------------------------------- cleanup
 
 
+def cmd_rotate(a):
+    """Move a finished run's dir aside before a retry (``jobdir.rotate_job_dir``)."""
+    job_dir = _job_dir(a.jobs_dir, a.job_id)
+    if not os.path.isdir(job_dir):
+        return {"rotated": None}
+    st = compute_status(job_dir)
+    if st["state"] not in ("exited", "gone"):
+        raise AgentError(
+            "INVALID_STATE",
+            f"job {a.job_id} is {st['state']}; refusing to rotate its directory",
+            "wait for the job to finish",
+        )
+    return {"rotated": jobdir.rotate_job_dir(a.jobs_dir, a.job_id)}
+
+
 def cmd_cleanup(a):
     if (a.older_than_days is None) == (a.job_id is None):
         raise AgentError(
@@ -768,6 +793,8 @@ def cmd_cleanup(a):
                 "cancel the job and wait for it to finish first",
             )
         shutil.rmtree(job_dir)
+        for old in jobdir.attempt_dirs(a.jobs_dir, a.job_id):
+            shutil.rmtree(old, ignore_errors=True)
         return {"removed": [a.job_id]}
     cutoff = time.time() - a.older_than_days * 86400.0
     removed, kept_active = [], 0
@@ -777,7 +804,19 @@ def cmd_cleanup(a):
         names = []
     for n in names:
         d = os.path.join(a.jobs_dir, n)
-        if not n.isdigit() or not os.path.isdir(d):
+        if not os.path.isdir(d):
+            continue
+        if jobdir.is_attempt_dir_name(n):
+            # rotated attempt of a retried job: always finished; age by its exit record
+            try:
+                rec = jobdir.read_exit(d)
+                finished = rec.finished_at if rec else os.stat(d).st_mtime
+            except Exception:
+                continue
+            if finished < cutoff:
+                shutil.rmtree(d, ignore_errors=True)
+            continue
+        if not n.isdigit():
             continue
         st = compute_status(d)
         if st["state"] == "exited":
@@ -829,6 +868,8 @@ def build_parser():
     s.add_argument("--grep", default=None)
     s.add_argument("--raw", action="store_true")
     s.add_argument("--max-line-chars", type=int, default=MAX_LINE_CHARS)
+    s = sub.add_parser("rotate", add_help=False)
+    s.add_argument("--job-id", type=int, required=True)
     s = sub.add_parser("cleanup", add_help=False)
     s.add_argument("--older-than-days", type=float, default=None)
     s.add_argument("--job-id", type=int, default=None)
@@ -843,6 +884,7 @@ _COMMANDS = {
     "cancel": cmd_cancel,
     "logs": cmd_logs,
     "cleanup": cmd_cleanup,
+    "rotate": cmd_rotate,
 }
 
 

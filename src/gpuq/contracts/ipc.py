@@ -11,6 +11,11 @@ Framing
       ``{"v": 1, "ok": true, "done": true, "data": {...}}`` or
       ``{"v": 1, "ok": false, "done": true, "error": {"code", "message", "hint"?}}``
 * Streaming commands: ``logs`` with ``follow``, ``wait``, ``status`` with ``watch``.
+    - ``status`` + ``watch``: events ``{"status": StatusData}`` every ``interval_s``.
+    - ``logs`` + ``follow``: first event ``{"lines": [initial tail]}`` (possibly empty, waits
+      if the job has not started), then ``{"lines": [new]}``; final ``LogsData`` with
+      ``lines: []`` once the job is terminal.
+    - ``wait``: ``WaitEvent`` per state change; final ``WaitResult``.
 
 Value conventions in ``args``/``data``
 --------------------------------------
@@ -339,6 +344,19 @@ class ExplainData(TypedDict):
     notes: list[str]
 
 
+class JobsData(TypedDict):
+    """Result of ``queue``, ``jobs`` and ``history``."""
+
+    jobs: list[JobSummary]  # queue entries may carry an extra "queued_reason"
+    total: int  # matching jobs before ``limit``
+
+
+class RetryResult(TypedDict):
+    job_id: int
+    state: str
+    reserved_vram_mib: int
+
+
 class ProfileRow(TypedDict, total=False):
     project: str
     profile_key: str
@@ -350,6 +368,10 @@ class ProfileRow(TypedDict, total=False):
     successful_runs: int
     oom_count: int
     updated_at: str
+
+
+class ProfilesData(TypedDict):
+    profiles: list[ProfileRow]
 
 
 class DoctorCheck(TypedDict, total=False):

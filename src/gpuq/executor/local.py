@@ -325,4 +325,21 @@ class LocalExecutor:
                 f"run `gpuq cancel {job_id}` first",
             )
         shutil.rmtree(jd, ignore_errors=True)
+        for old in jobdir.attempt_dirs(str(self.jobs_dir), job_id):
+            shutil.rmtree(old, ignore_errors=True)
         self._session_cache.pop(str(int(job_id)), None)
+
+    def rotate(self, job_id: int) -> str | None:
+        """Move a finished run's directory aside before a retry (see ``jobdir.rotate_job_dir``).
+        Refuses while the job may still be running."""
+        if not os.path.isdir(self._dir(job_id)):
+            return None
+        st = self.status(job_id)
+        if st.state in ("running", "unknown"):
+            raise GpuqError(
+                ErrorCode.INVALID_STATE,
+                f"job {job_id} is {st.state}; refusing to rotate its directory",
+                f"wait for job {job_id} to finish",
+            )
+        self._session_cache.pop(str(int(job_id)), None)
+        return jobdir.rotate_job_dir(str(self.jobs_dir), job_id)

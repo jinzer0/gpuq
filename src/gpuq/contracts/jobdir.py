@@ -146,6 +146,48 @@ def read_exit(job_dir: str) -> ExitRecord | None:
     return _load(ExitRecord, read_json(os.path.join(job_dir, EXIT_FILE)))
 
 
+# --------------------------------------------------------------------------- attempts
+#
+# A retried job (OOM auto-retry or `gpuq retry`) reuses its job id. Before relaunching, the
+# previous run's directory ``<id>`` is renamed to ``<id>.a<k>`` (k = 1, 2, ...) so its logs
+# survive and the launch is not mistaken for a duplicate. Attempt dirs are never scanned
+# for attribution (non-numeric names) and are removed together with the job on cleanup.
+
+
+def attempt_dirs(jobs_dir: str, job_id: int) -> list[str]:
+    """Paths of rotated attempt dirs of ``job_id``, oldest first."""
+    prefix = f"{int(job_id)}.a"
+    try:
+        names = os.listdir(jobs_dir)
+    except FileNotFoundError:
+        return []
+    found = [
+        (int(n[len(prefix) :]), n)
+        for n in names
+        if n.startswith(prefix) and n[len(prefix) :].isdigit()
+    ]
+    return [os.path.join(jobs_dir, n) for _, n in sorted(found)]
+
+
+def rotate_job_dir(jobs_dir: str, job_id: int) -> str | None:
+    """Rename ``<jobs_dir>/<id>`` to the next ``<id>.a<k>``; return the new path, or None if
+    there is nothing to rotate. The caller must have verified the run is finished."""
+    src = os.path.join(jobs_dir, str(int(job_id)))
+    if not os.path.isdir(src):
+        return None
+    k = len(attempt_dirs(jobs_dir, job_id)) + 1
+    while os.path.exists(f"{src}.a{k}"):
+        k += 1
+    dst = f"{src}.a{k}"
+    os.rename(src, dst)
+    return dst
+
+
+def is_attempt_dir_name(name: str) -> bool:
+    head, sep, tail = name.partition(".a")
+    return bool(sep) and head.isdigit() and tail.isdigit()
+
+
 # --------------------------------------------------------------------------- /proc helpers
 
 
