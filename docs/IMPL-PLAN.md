@@ -212,7 +212,7 @@ docs/contracts.md         # 계약 설명서 (Worker 브리핑용)
 - `gpu_memory_utilization`(기본 **0.92**)은 **인스턴스별 예산 = GPU 전체 메모리 × util** (`v1/worker/utils.py: request_memory`). 같은 GPU의 다른 인스턴스와 무관 → PLAN §7.2 가정(절대량이 GPU 모델마다 다름, Host 고정, `--margin 0`) 확인됨.
 - 기동 시 **물리 free < total × util 이면 즉시 ValueError로 실패**. gpuq는 effective free ≥ 예약일 때만 배치하므로, `--vram`을 `total × util` 이상으로 선언하면 이 검사는 통과한다.
 - KV cache = 요청량 − 프로파일링으로 측정한 비-KV 메모리. 프로파일링 중 **같은 GPU의 다른 프로세스가 메모리를 해제하면 assert로 실패**하고(`gpu_worker.py` "Error in memory profiling"), 다른 프로세스가 할당하면 측정이 오염된다 → PLAN §8.6 기동 시차의 근거 확인. 단, 기동 시차는 "다른 작업 종료로 인한 해제"까지는 막지 못한다(한계로 기록, 발생 시 실패 → 일반 재시도 정책 적용 대상 아님. Agent가 판단).
-- Agent 정책(`gpuq help agents`)에 추가할 내용: vLLM 작업은 `gpu_memory_utilization`을 **반드시 명시**하고(기본 0.92면 B200에서 약 165G), `--vram`은 `total × util`(B200: 179G × util, RTX 5090: 31.8G × util), `--margin 0`, `--host` 고정. 표준값(2026-12-08): B200 util 0.96 + `--vram 172G`, RTX 5090 util 0.94 + `--vram 30G`.
+- Agent 정책(`gpuq help agents`)에 추가할 내용: vLLM 작업은 `gpu_memory_utilization`을 **반드시 명시**하고(기본 0.92면 B200에서 약 165G), `--vram`은 `total × util`(B200: 179G × util, RTX 5090: 31.8G × util), `--margin 0`, `--host` 고정. → 2026-12-08 철회: vLLM 전용 안내는 넣지 않고 일반 규칙(미리 잡는 양을 `--vram`으로 선언)만 둔다(PLAN-1 부록 B).
 
 ## 부록 B. 구현 결과와 PLAN-1 대비 차이 (2026-12-07, Step 4)
 
@@ -232,7 +232,6 @@ PLAN-1.md는 FROZEN이므로 차이는 여기에만 기록한다.
 - `spec.json`(0600)은 cleanup 전까지 env(비밀 포함)를 보관한다. 사용자가 허용함(2026-12-08).
 - 로컬 cancel은 `meta.json`을 읽을 수 없을 때도 True를 반환한다.
 - 작업이 STARTING에서 RUNNING으로 바뀌는 것은 "VRAM 관측 또는 30초"이다. VRAM이 관측된 뒤에도 잠시 STARTING으로 보일 수 있다.
-- vLLM 프로파일링 중 같은 GPU의 다른 작업이 종료해 메모리를 해제하면 vLLM이 실패할 수 있다(A.2).
 
 ### B.3 §21/§23 검증 상태
 | 항목 | 상태 | 근거 |
@@ -252,4 +251,4 @@ PLAN-1.md는 FROZEN이므로 차이는 여기에만 기록한다.
 테스트: `uv run pytest` 687 passed, ruff clean.
 
 ### B.4 2026-12-08 후속 변경
-PLAN-1 부록 B 참고: `failed/` 시도 디렉터리, 작업 시작 대기 5분(백그라운드 launch), 원격 Host 날짜 기준 정리(`cleanup.sweep_hosts`), vLLM 표준값과 rtx5090 안전 여유분 1024 MiB.
+PLAN-1 부록 B 참고: `failed/` 시도 디렉터리, 작업 시작 대기 5분(백그라운드 launch), 원격 Host 날짜 기준 정리(`cleanup.sweep_hosts`), vLLM 전용 안내 제거(일반 규칙만), rtx5090 안전 여유분 1024 MiB.

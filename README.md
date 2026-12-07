@@ -15,7 +15,7 @@ gpuq CLI ──Unix socket──▶ daemon ──▶ scheduler (CP-SAT knapsack,
 ```
 
 - **Reservations:** each job reserves `ceil(peak × (1 + margin))` MiB per GPU (default margin 0.10). A GPU's *effective free* is its NVML free memory minus the unused part of reservations minus a per-host safety buffer. Jobs are placed only where they fit. Many jobs may share one GPU.
-- **Placement:** maximizes the total estimated VRAM placed. Backfill is built in: a big job at the head of the queue does not block small ones. A job waiting **6h** (or submitted with `--urgent`) gets GPUs *drained* for it. On a given GPU, job startups are staggered so vLLM-style memory profiling does not collide.
+- **Placement:** maximizes the total estimated VRAM placed. Backfill is built in: a big job at the head of the queue does not block small ones. A job waiting **6h** (or submitted with `--urgent`) gets GPUs *drained* for it. On a given GPU, job startups are staggered so jobs that measure free memory while starting do not collide.
 - **Jobs survive daemon restarts:** each job runs under a detached shim that records its exit code. The daemon reconciles on startup. A reservation is released only on definite evidence that the job is gone.
 - **Never:** kills other users' processes, preempts or moves running jobs, or changes batch size, model or precision.
 
@@ -69,7 +69,7 @@ gpuq help <command> | gpuq help --json | gpuq help agents
 
 Every command supports `--json` (or `GPUQ_OUTPUT=json`). Errors print `error[CODE]: …` plus a `hint:` line. Exit codes: 0 ok, 1 job failed, 2 timeout, 3 usage, 4 not found, 5 daemon unavailable.
 
-**vLLM:** its budget is `total GPU memory × gpu_memory_utilization` per instance (default 0.92!), and it fails at startup if that much is not free. Always set the utilization explicitly, use `--margin 0`, and pin `--host`. Standard full-GPU settings: **B200** `gpu_memory_utilization=0.96` with `--vram 172G`; **RTX 5090** `gpu_memory_utilization=0.94` with `--vram 30G` (the util values are rounded down so vLLM's budget stays within the declared VRAM). For a smaller share, declare `--vram` = total × util (B200 179G, RTX 5090 31.8G).
+**`--vram`** is what the process actually holds on the GPU at its peak. Programs that preallocate GPU memory at startup hold that amount regardless of model size, so declare the preallocated amount. After each job, `gpuq show` prints `peak X / declared Y`.
 
 ## AI coding agents
 

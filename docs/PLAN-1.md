@@ -175,7 +175,7 @@ Reserved = Estimated Peak × (1 + margin)      # margin 기본 0.10
 ```
 
 - `--vram`은 **GPU당** 예상 Peak. 작업별 `--margin`으로 마진을 조정한다.
-- **vLLM 등 시작 시 메모리를 미리 잡는 작업**은 Peak가 설정값과 같으므로 `--margin 0`을 권장한다. 또한 `gpu_memory_utilization`은 GPU 전체 용량에 대한 비율이라 GPU 모델마다 절대량이 달라지므로 `--host`로 Host를 고정한다. 표준값(rev.2.1): B200은 `gpu_memory_utilization=0.96` + `--vram 172G`, RTX 5090은 `gpu_memory_utilization=0.94` + `--vram 30G`. util은 vLLM 예산(total × util)이 선언값을 넘지 않도록 내림한 값이다.
+- **vLLM 등 시작 시 메모리를 미리 잡는 작업**은 Peak가 설정값과 같으므로 `--margin 0`을 권장한다. 또한 `gpu_memory_utilization`은 GPU 전체 용량에 대한 비율이라 GPU 모델마다 절대량이 달라지므로 `--host`로 Host를 고정한다. (rev.2.1: gpuq는 vLLM을 따로 다루지 않는다. 메모리를 미리 잡는 프로그램은 미리 잡는 양을 `--vram`으로 선언한다는 일반 규칙만 둔다.)
 
 ### 7.3 실질 가용 VRAM
 
@@ -472,7 +472,7 @@ WORKFLOW
   If a job stays pending: gpuq explain <ID>
 
 KEY OPTIONS  --gpus N  --vram auto  --after-ok ID,..  --host rtx5090
-             --margin 0 (vLLM)  --no-retry  --idempotency-key K  --json
+             --margin F  --no-retry  --idempotency-key K  --json
 
 RULES   don't pick GPU indices · don't poll · don't shrink batch/model/precision
 MORE    gpuq help <command> | gpuq help --json | gpuq help agents
@@ -481,7 +481,7 @@ MORE    gpuq help <command> | gpuq help --json | gpuq help agents
 - 상단 `STATE`는 실시간 정보(데몬 상태, GPU별 가용량, 현재 프로젝트의 작업 수)다. 데몬이 꺼져 있으면 정적 도움말만 출력하고 자동 기동 여부를 안내한다.
 - `gpuq help <command>`: 해당 명령의 옵션, 예시 2~3개, 종료 코드, 흔한 실수.
 - `gpuq help --json`: 모든 명령/옵션/타입/기본값/상태값/종료 코드/오류 코드를 기계 판독용 스키마로 출력한다.
-- `gpuq help agents`: §19.2의 정책 전문(VRAM 추정 요령, OOM 판단 기준, vLLM 주의사항 포함).
+- `gpuq help agents`: §19.2의 정책 전문(VRAM 추정 요령, OOM 판단 기준, 메모리를 미리 잡는 프로그램 안내 포함).
 - `gpuq --version`, `gpuq help --json`에는 `schema_version`을 포함한다.
 
 ### 13A.3 출력 형식
@@ -639,7 +639,7 @@ hosts:
     agent_path: ~/.local/bin/gpuq-agent
     gpus:
       - {physical_index: 0, model: RTX5090}
-    safety_buffer_mib: 1024      # 데스크톱 세션 사용량이 작음. vLLM --vram 30G가 들어갈 여유 확보(rev.2.1)
+    safety_buffer_mib: 1024      # 데스크톱 세션 사용량이 작음(rev.2.1: 3072 → 1024)
 
 scheduler:
   placement_policy: unified_pool     # unified_pool | local_first
@@ -741,7 +741,7 @@ All GPU experiments must be submitted through the centralized gpuq scheduler.
 - Use --urgent ONLY when the user explicitly asks for that job to run first.
 - Submit independent experiments together. Use --after-ok for dependent ones.
 - Use --idempotency-key when a submit might be retried.
-- For vLLM or other jobs that preallocate memory, use --margin 0 and pin --host.
+- Programs that preallocate GPU memory at startup hold that amount regardless of model size: declare the preallocated amount as --vram.
 
 ## Waiting
 - Wait with `gpuq wait ID` run in the background (run_in_background); do not poll.
@@ -924,5 +924,6 @@ Profiling Run과 유사 실험 추정, 단계별 VRAM 프로파일링, 동적 �
 | OOM 재시도 | 재시도는 같은 job ID를 쓴다. 이전 시도의 작업 디렉터리는 `jobs/failed/<id>.a<k>`로 옮긴다. `failed/` 아래는 모두 끝난 시도라 통째로 지워도 된다. 30일 정리 대상에도 포함한다 |
 | 작업 시작 대기 | shim이 작업을 시작할 때까지 최대 5분 기다린다(이전 30초). 시작은 데몬 tick 밖(백그라운드)에서 진행하므로 그동안 제출·취소·배치는 막히지 않는다. 예약은 결과가 나올 때까지 유지하고, 그사이 취소하면 시작 직후 취소한다 |
 | 원격 정리 | 하루 한 번 정리 시 작업별 삭제에 더해 각 원격 Host에서 `gpuq-agent cleanup --older-than-days 30`을 실행한다(DB 행이 없어진 디렉터리, `failed/` 포함). 실행 중이거나 상태를 모르는 작업은 지우지 않는다 |
-| vLLM 표준값 | B200: util 0.96 + `--vram 172G`, RTX 5090: util 0.94 + `--vram 30G` (§7.2). 이를 위해 rtx5090 안전 여유분을 3072 → 1024 MiB로 낮춘다 |
+| vLLM | gpuq는 vLLM을 따로 다루지 않는다. vLLM 전용 안내(표준 util 값, `--margin 0`, Host 고정)를 빼고 "미리 잡는 양을 `--vram`으로 선언"이라는 일반 규칙만 둔다. vLLM이 시작 중 실패하는 것은 일반 작업 실패로 처리하고 Agent가 판단한다 |
+| 안전 여유분 | rtx5090 3072 → 1024 MiB (데스크톱 세션 사용량이 작음) |
 | 비밀 값 | `spec.json`(0600)이 정리 전까지 env(비밀 포함)를 보관하는 것은 허용한다 |

@@ -9,7 +9,7 @@ hosts:
   rtx5090:
     type: ssh
     hostname: rtx5090
-    safety_buffer_mib: 1024        # desktop session uses little; must leave room for vLLM --vram 30G
+    safety_buffer_mib: 1024        # desktop session uses little
     agent_path: ~/.local/share/gpuq/agent/gpuq_agent.py
     gpus:
       - {physical_index: 0, model: RTX5090}

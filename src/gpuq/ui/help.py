@@ -54,13 +54,8 @@ All GPU experiments must be submitted through the centralized gpuq scheduler.
 - Use --urgent ONLY when the user explicitly asks for that job to run first.
 - Submit independent experiments together. Use --after-ok for dependent ones.
 - Use --idempotency-key when a submit might be retried.
-- vLLM budgets total_GPU_memory x gpu_memory_utilization per instance (default 0.92) and fails
-  at startup if free memory is below that. For vLLM jobs always set gpu_memory_utilization
-  explicitly, use --margin 0 and pin --host. Standard full-GPU settings:
-    B200     (--host local):   gpu_memory_utilization=0.96  --vram 172G
-    RTX 5090 (--host rtx5090): gpu_memory_utilization=0.94  --vram 30G
-  For a smaller share, --vram = total GPU memory x utilization (B200 179G, RTX 5090 31.8G).
-  The same applies to other jobs that preallocate memory.
+- Programs that preallocate GPU memory at startup hold that amount regardless of model size:
+  declare the preallocated amount as --vram.
 
 ## Waiting
 - Wait with `gpuq wait ID` run in the background (run_in_background); do not poll.
@@ -82,8 +77,8 @@ _SUBMIT_COMMON_MISTAKES = [
     "forgetting `--` before the command (everything after `--` is run verbatim)",
     "--vram without a unit (use 40G, 512M); it is the peak per GPU, not the total",
     "picking GPU indices or exporting CUDA_VISIBLE_DEVICES yourself (gpuq assigns GPUs)",
-    "vLLM: set gpu_memory_utilization explicitly, --margin 0, pin --host; full GPU: "
-    "B200 util 0.96 + --vram 172G, RTX 5090 util 0.94 + --vram 30G",
+    "declaring the model size for a program that preallocates GPU memory "
+    "(declare the preallocated amount)",
     "re-submitting after a lost reply without --idempotency-key creates a duplicate job",
 ]
 
@@ -459,11 +454,11 @@ def render_quickstart(group: Any, status: dict[str, Any] | None, project: str) -
         "  Pending too long? gpuq explain <ID>.   Short check (<9m): gpuq run --vram 4G -- python smoke.py",
         "",
         f"KEY OPTIONS  --gpus N  --vram auto  --after-ok ID,..  --host {hosts}  --name N",
-        "             --margin F (extra reserved fraction; 0 for vLLM)  --no-retry  --dry-run  --json",
+        "             --margin F (extra reserved fraction, default 0.10)  --no-retry  --dry-run  --json",
         "             --idempotency-key K",
         "",
         "RULES   don't pick GPU indices - don't poll - don't shrink batch/model/precision",
-        "        vLLM: --margin 0, pin --host; B200 util 0.96 + --vram 172G, RTX 5090 util 0.94 + --vram 30G",
+        "        --vram = what the process holds on the GPU (preallocating programs: that amount)",
         "",
         "COMMANDS",
         *_wrap_names(command_names(group), "  "),

@@ -34,11 +34,11 @@ WORKFLOW
   Pending too long? gpuq explain <ID>.   Short check (<9m): gpuq run --vram 4G -- python smoke.py
 
 KEY OPTIONS  --gpus N  --vram auto  --after-ok ID,..  --host local  --name N
-             --margin F (extra reserved fraction; 0 for vLLM)  --no-retry  --dry-run  --json
+             --margin F (extra reserved fraction, default 0.10)  --no-retry  --dry-run  --json
              --idempotency-key K
 
 RULES   don't pick GPU indices - don't poll - don't shrink batch/model/precision
-        vLLM: --margin 0, pin --host; B200 util 0.96 + --vram 172G, RTX 5090 util 0.94 + --vram 30G
+        --vram = what the process holds on the GPU (preallocating programs: that amount)
 
 COMMANDS
   agent-setup cancel daemon doctor explain help history jobs logs profiles
@@ -89,7 +89,7 @@ def test_help_command_sections(cli):
         assert section in r.out
     assert "gpuq submit [OPTIONS] -- COMMAND..." in r.out
     assert "--idempotency-key" in r.out and "--retry-on-oom, --no-retry" in r.out
-    assert "vLLM" in r.out  # coordinator addition: vLLM note in common mistakes
+    assert "preallocates GPU memory" in r.out  # coordinator addition: common mistakes
     assert r.out.count("  gpuq submit ") >= 3  # 2-3 examples
     assert cli("submit", "--help").out == r.out  # --help routes to the same text
     assert cli("wait", "-h").out == cli("help", "wait").out
@@ -113,12 +113,7 @@ def test_help_agents(cli):
         "Use --urgent ONLY when the user explicitly asks",
         "Never reduce batch size, model size, dataset size, or precision",
         "Do not terminate other users' processes.",
-        "gpu_memory_utilization explicitly",
-        "total GPU memory x utilization",
-        "--margin 0",
-        "pin --host",
-        "gpu_memory_utilization=0.96 --vram 172G",
-        "gpu_memory_utilization=0.94 --vram 30G",
+        "declare the preallocated amount as --vram",
     ):
         assert needle in " ".join(r.out.split()), needle
 
