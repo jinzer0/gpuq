@@ -1,25 +1,358 @@
-"""Scheduler daemon (owned by task D). Stub signatures for other tasks; D replaces this."""
+"""Scheduler daemon: lifecycle, single-instance lock, auto-start (PLAN §4, §12.1).
+
+Public API used by the CLI (task E): ``ensure_running``, ``stop``, ``main``.
+
+Wiring: the real engine / executors / GPU backends are built by the coordinator's
+``gpuq.wiring.build_components(config) -> Components`` (imported lazily in ``main``). For tests
+(and experiments) ``GPUQ_WIRING=package.module:function`` overrides it; the function receives
+the ``Config`` and returns a ``gpuq.core.components.Components``.
+
+Jobs run detached (shim, own session), so they keep running when the daemon exits.
+"""
 
 from __future__ import annotations
 
-from gpuq.config import Config
+import asyncio
+import contextlib
+import fcntl
+import importlib
+import logging
+import os
+import signal
+import socket
+import subprocess
+import sys
+import threading
+import time
+from collections.abc import Callable
+
+from gpuq.config import Config, load_config
+from gpuq.contracts import ipc
+from gpuq.contracts.errors import ErrorCode, GpuqError
+from gpuq.core.components import Components
+from gpuq.core.handlers import Handlers
+from gpuq.core.manager import JobManager
+from gpuq.database import Database
+from gpuq.ipc_server import IpcServer
+
+log = logging.getLogger("gpuq.daemon")
+
+LOCK_FD_ENV = "GPUQ_LOCK_FD"
+WIRING_ENV = "GPUQ_WIRING"
+
+
+# =========================================================================== lock helpers
+
+
+def open_lock_file(config: Config) -> int:
+    path = config.path(config.storage.lock_file)
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+
+
+def try_lock(fd: int) -> bool:
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return True
+    except BlockingIOError:
+        return False
+
+
+def socket_connectable(path: str, timeout_s: float = 1.0) -> bool:
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.settimeout(timeout_s)
+    try:
+        s.connect(path)
+        return True
+    except OSError:
+        return False
+    finally:
+        s.close()
+
+
+# =========================================================================== wiring
+
+
+def load_components(config: Config) -> Components:
+    spec = os.environ.get(WIRING_ENV)
+    if spec:
+        mod_name, _, fn_name = spec.partition(":")
+        module = importlib.import_module(mod_name)
+        return getattr(module, fn_name or "build_components")(config)
+    try:
+        wiring = importlib.import_module("gpuq.wiring")
+    except ImportError as e:
+        raise GpuqError(
+            ErrorCode.CONFIG_ERROR,
+            f"cannot import gpuq.wiring: {e}",
+            hint=f"install the full gpuq package, or set {WIRING_ENV}=module:function",
+        ) from e
+    return wiring.build_components(config)
+
+
+# =========================================================================== daemon
+
+
+class Daemon:
+    def __init__(
+        self,
+        config: Config,
+        components: Components,
+        clock: Callable[[], float] = time.time,
+        lock_fd: int | None = None,
+    ) -> None:
+        self.config = config
+        self.components = components
+        self.clock = clock
+        self._lock_fd = lock_fd
+        self._owns_lock = lock_fd is None
+        self.db: Database | None = None
+        self.manager: JobManager | None = None
+        self.ipc: IpcServer | None = None
+        self.ready = threading.Event()
+        self.stopped = threading.Event()
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._stop_async: asyncio.Event | None = None
+        self._stop_requested = threading.Event()
+        self._tick_thread: threading.Thread | None = None
+        self.exit_code = 0
+
+    # ------------------------------------------------------------------ lock
+    def acquire_lock(self) -> bool:
+        if self._lock_fd is None:
+            env_fd = os.environ.get(LOCK_FD_ENV)
+            if env_fd and env_fd.isdigit():
+                # inherited from ensure_running: it holds the flock for us
+                self._lock_fd = int(env_fd)
+                self._owns_lock = True
+            else:
+                fd = open_lock_file(self.config)
+                if not try_lock(fd):
+                    os.close(fd)
+                    return False
+                self._lock_fd = fd
+                self._owns_lock = True
+        with contextlib.suppress(OSError):
+            os.ftruncate(self._lock_fd, 0)
+            os.pwrite(self._lock_fd, f"{os.getpid()}\n".encode(), 0)
+        return True
+
+    def release_lock(self) -> None:
+        if self._lock_fd is not None and self._owns_lock:
+            with contextlib.suppress(OSError):
+                os.close(self._lock_fd)
+        self._lock_fd = None
+
+    # ------------------------------------------------------------------ control
+    def request_stop(self) -> None:
+        """Thread-safe: ask the daemon to exit (jobs keep running)."""
+        self._stop_requested.set()
+        loop, ev = self._loop, self._stop_async
+        if loop is not None and ev is not None:
+            with contextlib.suppress(RuntimeError):
+                loop.call_soon_threadsafe(ev.set)
+        if self.manager is not None:
+            self.manager.wake()
+
+    def _tick_loop(self) -> None:
+        mgr = self.manager
+        assert mgr is not None
+        interval = max(0.05, self.config.scheduler.poll_interval_s)
+        while not self._stop_requested.is_set():
+            try:
+                mgr.tick()
+                mgr.last_tick_error = None
+            except Exception as e:  # noqa: BLE001 - the loop must survive anything
+                mgr.last_tick_error = f"{type(e).__name__}: {e}"
+                log.exception("tick failed")
+            mgr.wake_event.wait(interval)
+            mgr.wake_event.clear()
+
+    async def _serve(self) -> None:
+        assert self.ipc is not None
+        self._loop = asyncio.get_running_loop()
+        self._stop_async = asyncio.Event()
+        if self._stop_requested.is_set():
+            self._stop_async.set()
+        await self.ipc.start()
+        self.ready.set()
+        log.info("daemon listening on %s", self.ipc.socket_path)
+        await self._stop_async.wait()
+        await self.ipc.stop()
+
+    def run(self, install_signals: bool = False) -> int:
+        """Blocking foreground run. Returns the process exit code."""
+        if not self.acquire_lock():
+            log.error("another gpuq daemon holds the lock; exiting")
+            self.exit_code = 2
+            self.ready.set()
+            self.stopped.set()
+            return 2
+        try:
+            storage = self.config.storage
+            db_path = self.components.store_path or str(self.config.path(storage.database))
+            self.db = Database(db_path)
+            self.manager = JobManager(self.config, self.components, self.db, self.clock)
+            handlers = Handlers(self.manager, self.request_stop)
+            self.ipc = IpcServer(
+                str(self.config.path(storage.socket)),
+                handlers,
+                log_hint=str(self.config.path(storage.daemon_log)),
+            )
+            if install_signals and threading.current_thread() is threading.main_thread():
+                for sig in (signal.SIGTERM, signal.SIGINT):
+                    signal.signal(sig, lambda *_: self.request_stop())
+            self._tick_thread = threading.Thread(
+                target=self._tick_loop, name="gpuq-tick", daemon=True
+            )
+            self._tick_thread.start()
+            asyncio.run(self._serve())
+        except Exception:
+            log.exception("daemon crashed")
+            self.exit_code = 1
+        finally:
+            self._shutdown()
+        return self.exit_code
+
+    def _shutdown(self) -> None:
+        self._stop_requested.set()
+        if self.manager is not None:
+            self.manager.shutdown()
+        if self._tick_thread is not None:
+            self._tick_thread.join(timeout=10)
+        if self.db is not None:
+            self.db.close()
+        for b in self.components.backends.values():
+            fn = getattr(b, "shutdown", None)
+            if callable(fn):
+                with contextlib.suppress(Exception):
+                    fn()
+        self.release_lock()
+        self.ready.set()
+        self.stopped.set()
+
+    # ------------------------------------------------------------------ test helper
+    def start_in_thread(self, timeout_s: float = 10.0) -> threading.Thread:
+        """Run the daemon in a background thread (tests); waits until the socket is up."""
+        t = threading.Thread(target=self.run, name="gpuq-daemon", daemon=True)
+        t.start()
+        if not self.ready.wait(timeout_s):
+            raise TimeoutError("daemon did not become ready")
+        return t
+
+
+# =========================================================================== public API
+
+
+def _socket_path(config: Config) -> str:
+    return str(config.path(config.storage.socket))
 
 
 def ensure_running(config: Config, timeout_s: float = 10.0) -> bool:
     """Start the daemon in the background if it is not running (flock-serialized) and wait
-    until its socket accepts connections. Returns True if a daemon is reachable.
-    Used by the CLI for auto-start (PLAN §12.1)."""
-    raise NotImplementedError
+    until its socket accepts connections. Returns True if a daemon is reachable."""
+    sock = _socket_path(config)
+    deadline = time.monotonic() + timeout_s
+    if socket_connectable(sock):
+        return True
+    fd = open_lock_file(config)
+    try:
+        while time.monotonic() < deadline:
+            if socket_connectable(sock):
+                return True
+            if try_lock(fd):
+                # nobody runs or is starting a daemon: we start it and hand it the lock
+                if socket_connectable(sock):
+                    return True
+                proc = _spawn(config, fd)
+                os.close(fd)  # the child's copy keeps the flock
+                fd = -1
+                while time.monotonic() < deadline:
+                    if socket_connectable(sock):
+                        return True
+                    if proc.poll() is not None:
+                        return False
+                    time.sleep(0.05)
+                return False
+            time.sleep(0.05)  # another starter (or the daemon) holds the lock: wait for it
+        return socket_connectable(sock)
+    finally:
+        if fd >= 0:
+            os.close(fd)
+
+
+def _spawn(config: Config, lock_fd: int) -> subprocess.Popen:
+    log_path = config.path(config.storage.daemon_log)
+    log_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    env = dict(os.environ)
+    env[LOCK_FD_ENV] = str(lock_fd)
+    if config.source_path and "GPUQ_CONFIG" not in env:
+        env["GPUQ_CONFIG"] = config.source_path
+    with open(log_path, "ab") as logf:
+        return subprocess.Popen(
+            [sys.executable, "-m", "gpuq.daemon"],
+            stdin=subprocess.DEVNULL,
+            stdout=logf,
+            stderr=logf,
+            start_new_session=True,
+            env=env,
+            pass_fds=(lock_fd,),
+            close_fds=True,
+        )
+
+
+def request(config: Config, cmd: str, args: dict | None = None, timeout_s: float = 10.0) -> dict:
+    """Minimal blocking request helper (final ``data`` of a non-streaming command)."""
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.settimeout(timeout_s)
+    try:
+        s.connect(_socket_path(config))
+        ipc.send(s, ipc.make_request(cmd, args))
+        last: dict = {}
+        for msg in ipc.iter_messages(s):
+            if msg.get("done"):
+                last = msg
+                break
+        return ipc.raise_if_error(last)
+    finally:
+        s.close()
 
 
 def stop(config: Config, timeout_s: float = 30.0) -> bool:
     """Ask a running daemon to exit (jobs keep running). True if it stopped."""
-    raise NotImplementedError
+    sock = _socket_path(config)
+    if not socket_connectable(sock):
+        return True
+    try:
+        request(config, "daemon_stop", timeout_s=min(timeout_s, 10.0))
+    except (GpuqError, OSError):
+        pass
+    deadline = time.monotonic() + timeout_s
+    fd = open_lock_file(config)
+    try:
+        while time.monotonic() < deadline:
+            if try_lock(fd):  # the daemon released its flock: it is gone
+                return True
+            time.sleep(0.05)
+        return False
+    finally:
+        os.close(fd)
 
 
 def main() -> None:
     """Foreground entry point: ``python -m gpuq.daemon`` (used by ensure_running)."""
-    raise NotImplementedError
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+        stream=sys.stderr,
+    )
+    try:
+        config = load_config()
+        components = load_components(config)
+    except GpuqError as e:
+        log.error("startup failed: %s (%s)", e.message, e.hint)
+        sys.exit(3)
+    sys.exit(Daemon(config, components).run(install_signals=True))
 
 
 if __name__ == "__main__":
