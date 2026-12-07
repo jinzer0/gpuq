@@ -1,0 +1,8 @@
+# Merge into the `projects:` key of ~/.config/gpuq/config.yaml.
+# Local hosts are allowed by default; SSH hosts only when enabled: true (PLAN-1 §9.3).
+projects:
+  protein-research:
+    local:   {working_directory: /path/to/local/protein, python: /path/to/venv/bin/python}
+    rtx5090: {enabled: true, working_directory: /path/to/remote/protein, python: /abs/remote/venv/bin/python}
+  unlearning:
+    rtx5090: {enabled: false}

@@ -1,0 +1,50 @@
+# gpuq default configuration (PLAN-1 §17). Copy to ~/.config/gpuq/config.yaml and edit.
+hosts:
+  local:
+    type: local
+    safety_buffer_mib: 2048
+    gpus:
+      - {physical_index: 1, model: B200, uuid: GPU-a49aac58-1076-d753-e327-f428a83fc3ea}
+      - {physical_index: 2, model: B200, uuid: GPU-ef96b875-c754-c8ec-6ca5-1d8668842196}
+  rtx5090:
+    type: ssh
+    hostname: rtx5090
+    safety_buffer_mib: 3072        # another user has a desktop session there
+    agent_path: ~/.local/share/gpuq/agent/gpuq_agent.py
+    gpus:
+      - {physical_index: 0, model: RTX5090}
+
+scheduler:
+  placement_policy: unified_pool   # unified_pool | local_first
+  poll_interval_seconds: 2
+  remote_poll_interval_seconds: 5
+  solver_timeout_seconds: 1
+  host_preference: [local]
+  drain:
+    enabled: true
+    wait_threshold_seconds: 21600  # 6h
+  stagger:
+    stable_seconds: 20
+    max_wait_seconds: 120
+
+memory:
+  reservation_margin: 0.10
+  oom_retry: true
+  max_oom_retries: 1
+  oom_reservation_multiplier: 1.25
+  oom_patterns: [OutOfMemoryError, "CUDA out of memory", CUBLAS_STATUS_ALLOC_FAILED]
+
+monitoring:
+  metrics_interval_seconds: 10
+  metrics_retention_days: 30
+
+storage:
+  database: ~/.local/share/gpuq/jobs.db
+  jobs_dir: ~/.local/share/gpuq/jobs
+  socket: ~/.local/share/gpuq/gpuq.sock
+  lock_file: ~/.local/share/gpuq/daemon.lock
+  daemon_log: ~/.local/share/gpuq/daemon.log
+  job_retention_days: 30
+  log_max_bytes_per_stream: 209715200   # 200 MiB
+
+projects: {}
