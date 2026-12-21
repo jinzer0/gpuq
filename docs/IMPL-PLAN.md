@@ -252,3 +252,6 @@ PLAN-1.md는 FROZEN이므로 차이는 여기에만 기록한다.
 
 ### B.4 2026-12-08 후속 변경
 PLAN-1 부록 B 참고: `failed/` 시도 디렉터리, 작업 시작 대기 5분(백그라운드 launch), 원격 Host 날짜 기준 정리(`cleanup.sweep_hosts`), vLLM 전용 안내 제거(일반 규칙만), rtx5090 안전 여유분 1024 MiB.
+
+### B.5 2026-12-21 데몬 수명
+데몬과 baseline 로거가 Agent 세션 종료와 함께 조용히 죽던 문제(세션 cgroup에 남음)를 해결: 자동 시작 시 `systemd-run --user --scope`로 자기 transient scope에 띄운다(`gpuq.scope`, 실패 시 기존 분리 실행으로 대체, `gpuq doctor`의 `daemon_scope`/`linger` 점검). 데몬 로그에 시작 시 cgroup, 종료 시 받은 신호를 남긴다. PLAN-1 부록 B "데몬 수명" 참고.

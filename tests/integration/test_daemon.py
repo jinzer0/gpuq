@@ -181,3 +181,48 @@ def test_load_components_error_is_gpuq_error(real_config, monkeypatch):
         daemon_mod.load_components(real_config)
     except GpuqError as e:  # gpuq.wiring is added later by the coordinator
         assert "gpuq.wiring" in e.message
+
+
+# --------------------------------------------------------------------- systemd user scope
+
+from gpuq import scope as scope_mod  # noqa: E402
+
+
+def test_scope_wrap_builds_transient_user_scope():
+    argv = scope_mod.wrap(["python", "-m", "gpuq.daemon"], "gpuq-daemon")
+    assert argv[:5] == ["systemd-run", "--user", "--scope", "--quiet", "--collect"]
+    assert argv[5].startswith("--unit=gpuq-daemon-")
+    assert "--property=TasksMax=infinity" in argv
+    assert argv[argv.index("--") + 1 :] == ["python", "-m", "gpuq.daemon"]
+
+
+def test_scope_disabled_by_env():
+    ok, reason = scope_mod.support({"GPUQ_SYSTEMD_SCOPE": "0"})
+    assert not ok and "GPUQ_SYSTEMD_SCOPE" in reason
+
+
+def test_failed_scope_start_falls_back_to_plain_spawn(real_config, monkeypatch):
+    """systemd-run failing (exits before the daemon comes up) -> plain detached daemon."""
+    cfg = real_config
+    monkeypatch.setattr(scope_mod, "support", lambda env=None: (True, "ok"))
+    monkeypatch.setattr(
+        scope_mod, "wrap", lambda argv, prefix: [sys.executable, "-c", "raise SystemExit(1)"]
+    )
+    assert daemon_mod.ensure_running(cfg, 20.0) is True
+    info = _status(cfg)
+    assert os.getsid(info["pid"]) == info["pid"]
+
+
+@pytest.mark.skipif(not scope_mod.support({})[0], reason="no systemd user manager on this machine")
+def test_daemon_runs_in_its_own_systemd_scope(real_config, monkeypatch):
+    """Real systemd-run: the daemon lands in gpuq-daemon-*.scope, keeps the flock, stops."""
+    cfg = real_config
+    monkeypatch.setenv("GPUQ_SYSTEMD_SCOPE", "1")
+    assert daemon_mod.ensure_running(cfg, 20.0) is True
+    pid = _status(cfg)["pid"]
+    unit = scope_mod.current_unit(pid)
+    assert unit and unit.startswith("gpuq-daemon-") and unit.endswith(".scope")
+    # the flock was handed over through systemd-run: a second starter does not start another
+    assert daemon_mod.ensure_running(cfg, 5.0) is True
+    assert _status(cfg)["pid"] == pid
+    assert daemon_mod.stop(cfg, 15.0) is True

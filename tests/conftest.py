@@ -19,6 +19,13 @@ from fakes import (
 from gpuq.config import Config, config_from_dict  # noqa: E402
 
 
+@pytest.fixture(autouse=True)
+def _no_systemd_scope(monkeypatch):
+    """Daemons started by tests run as plain detached processes, not in a systemd user scope
+    (tests that exercise the scope set GPUQ_SYSTEMD_SCOPE themselves)."""
+    monkeypatch.setenv("GPUQ_SYSTEMD_SCOPE", "0")
+
+
 @pytest.fixture
 def clock() -> FakeClock:
     return FakeClock()

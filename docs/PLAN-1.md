@@ -927,3 +927,4 @@ Profiling Run과 유사 실험 추정, 단계별 VRAM 프로파일링, 동적 �
 | vLLM | gpuq는 vLLM을 따로 다루지 않는다. vLLM 전용 안내(표준 util 값, `--margin 0`, Host 고정)를 빼고 "미리 잡는 양을 `--vram`으로 선언"이라는 일반 규칙만 둔다. vLLM이 시작 중 실패하는 것은 일반 작업 실패로 처리하고 Agent가 판단한다 |
 | 안전 여유분 | rtx5090 3072 → 1024 MiB (데스크톱 세션 사용량이 작음) |
 | 비밀 값 | `spec.json`(0600)이 정리 전까지 env(비밀 포함)를 보관하는 것은 허용한다 |
+| 데몬 수명 | 자동 시작 시 `systemd-run --user --scope --collect -p TasksMax=infinity`로 데몬을 자기 transient scope(`gpuq-daemon-<rand>.scope`)에 띄운다. 설치하는 unit 파일은 없다. setsid만으로는 시작한 세션(터미널/Agent)의 cgroup에 남아 세션 종료 시 같이 죽기 때문이다. systemd user 관리자가 없거나 실패하면 기존 분리 실행으로 돌아가고 `gpuq doctor`가 경고한다. linger가 꺼져 있으면 경고만 한다(자동으로 켜지 않음). `GPUQ_SYSTEMD_SCOPE=0`으로 끈다 |

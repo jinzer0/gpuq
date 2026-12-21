@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Phase 0: record pre-gpuq VRAM usage baseline (PLAN-1 §2.4). Read-only; never touches GPUs.
-# Usage: scripts/baseline_log.sh [interval_seconds]   (run with nohup / in background)
+# Usage: scripts/baseline_log.sh [interval_seconds]
+# Run it in its own systemd user scope so it outlives the session that started it:
+#   systemd-run --user --scope --collect --unit=gpuq-baseline -- nohup scripts/baseline_log.sh >/dev/null 2>&1 &
 set -u
 INTERVAL="${1:-60}"
 OUT="${GPUQ_BASELINE_DIR:-$HOME/.local/share/gpuq/baseline}"

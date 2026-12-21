@@ -480,3 +480,10 @@ def test_doctor_reports_missing_hosts(cli, cli_env):
     r = cli("doctor", "--json")
     checks = {c["name"]: c for c in json.loads(r.out)["checks"]}
     assert checks["hosts"]["level"] == "error" and "configs/example.yaml" in checks["hosts"]["hint"]
+
+
+def test_doctor_warns_when_daemon_has_no_systemd_scope(cli):
+    # the test session disables the scope (GPUQ_SYSTEMD_SCOPE=0): doctor says so
+    checks = {c["name"]: c for c in json.loads(cli("doctor", "--json").out)["checks"]}
+    assert checks["daemon_scope"]["level"] == "warn"
+    assert "GPUQ_SYSTEMD_SCOPE" in checks["daemon_scope"]["message"]

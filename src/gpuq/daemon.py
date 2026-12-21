@@ -26,6 +26,7 @@ import threading
 import time
 from collections.abc import Callable
 
+from gpuq import scope
 from gpuq.config import Config, load_config
 from gpuq.contracts import ipc
 from gpuq.contracts.errors import ErrorCode, GpuqError
@@ -144,6 +145,10 @@ class Daemon:
         self._lock_fd = None
 
     # ------------------------------------------------------------------ control
+    def _on_signal(self, signum: int, _frame: object) -> None:
+        log.info("received %s; stopping (jobs keep running)", signal.Signals(signum).name)
+        self.request_stop()
+
     def request_stop(self) -> None:
         """Thread-safe: ask the daemon to exit (jobs keep running)."""
         self._stop_requested.set()
@@ -176,7 +181,12 @@ class Daemon:
             self._stop_async.set()
         await self.ipc.start()
         self.ready.set()
-        log.info("daemon listening on %s", self.ipc.socket_path)
+        log.info(
+            "daemon listening on %s (pid %d, cgroup %s)",
+            self.ipc.socket_path,
+            os.getpid(),
+            scope.current_unit(),
+        )
         await self._stop_async.wait()
         await self.ipc.stop()
 
@@ -201,7 +211,7 @@ class Daemon:
             )
             if install_signals and threading.current_thread() is threading.main_thread():
                 for sig in (signal.SIGTERM, signal.SIGINT):
-                    signal.signal(sig, lambda *_: self.request_stop())
+                    signal.signal(sig, self._on_signal)
             self._tick_thread = threading.Thread(
                 target=self._tick_loop, name="gpuq-tick", daemon=True
             )
@@ -250,11 +260,16 @@ def _socket_path(config: Config) -> str:
 
 def ensure_running(config: Config, timeout_s: float = 10.0) -> bool:
     """Start the daemon in the background if it is not running (flock-serialized) and wait
-    until its socket accepts connections. Returns True if a daemon is reachable."""
+    until its socket accepts connections. Returns True if a daemon is reachable.
+
+    The daemon is started in its own systemd user scope when possible (see ``gpuq.scope``) so
+    it survives the end of the session that started it; if that fails it falls back to a
+    plain detached spawn."""
     sock = _socket_path(config)
     deadline = time.monotonic() + timeout_s
     if socket_connectable(sock):
         return True
+    use_scope = scope.support()[0]
     fd = open_lock_file(config)
     try:
         while time.monotonic() < deadline:
@@ -264,16 +279,24 @@ def ensure_running(config: Config, timeout_s: float = 10.0) -> bool:
                 # nobody runs or is starting a daemon: we start it and hand it the lock
                 if socket_connectable(sock):
                     return True
-                proc = _spawn(config, fd)
+                proc = _spawn(config, fd, use_scope)
                 os.close(fd)  # the child's copy keeps the flock
                 fd = -1
                 while time.monotonic() < deadline:
                     if socket_connectable(sock):
                         return True
                     if proc.poll() is not None:
-                        return False
+                        break
                     time.sleep(0.05)
-                return False
+                else:
+                    return False
+                if not use_scope:
+                    return False
+                # systemd-run failed (or the scoped daemon died at once): retry plainly
+                log.warning("starting the daemon in a systemd scope failed; starting it plainly")
+                use_scope = False
+                fd = open_lock_file(config)
+                continue
             time.sleep(0.05)  # another starter (or the daemon) holds the lock: wait for it
         return socket_connectable(sock)
     finally:
@@ -281,16 +304,23 @@ def ensure_running(config: Config, timeout_s: float = 10.0) -> bool:
             os.close(fd)
 
 
-def _spawn(config: Config, lock_fd: int) -> subprocess.Popen:
+def daemon_argv(use_scope: bool) -> list[str]:
+    argv = [sys.executable, "-m", "gpuq.daemon"]
+    return scope.wrap(argv, "gpuq-daemon") if use_scope else argv
+
+
+def _spawn(config: Config, lock_fd: int, use_scope: bool = False) -> subprocess.Popen:
     log_path = config.path(config.storage.daemon_log)
     log_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     env = dict(os.environ)
     env[LOCK_FD_ENV] = str(lock_fd)
     if config.source_path and "GPUQ_CONFIG" not in env:
         env["GPUQ_CONFIG"] = config.source_path
+    if use_scope:
+        env = scope.scope_env(env)
     with open(log_path, "ab") as logf:
         return subprocess.Popen(
-            [sys.executable, "-m", "gpuq.daemon"],
+            daemon_argv(use_scope),
             stdin=subprocess.DEVNULL,
             stdout=logf,
             stderr=logf,

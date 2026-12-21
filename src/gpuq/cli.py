@@ -992,9 +992,46 @@ def _local_checks(state: State) -> tuple[list[dict[str, Any]], Config | None]:
                 "hint": "start it with: gpuq daemon start",
             }
         )
+    checks += _scope_checks()
     root = agent_setup.project_root()
     checks += agent_setup.check(root)
     return checks, cfg
+
+
+def _scope_checks() -> list[dict[str, Any]]:
+    from gpuq import scope
+
+    ok, reason = scope.support()
+    if not ok:
+        return [
+            {
+                "name": "daemon_scope",
+                "level": "warn",
+                "message": f"no systemd user scope ({reason}): an auto-started daemon stops "
+                "when the terminal/agent session that started it ends",
+                "hint": "start the daemon from a long-lived shell (tmux/screen) or enable "
+                "a systemd user manager",
+            }
+        ]
+    out = [
+        {
+            "name": "daemon_scope",
+            "level": "ok",
+            "message": "daemon starts in its own "
+            "systemd user scope (survives the session that started it)",
+        }
+    ]
+    if scope.linger_enabled() is False:
+        out.append(
+            {
+                "name": "linger",
+                "level": "warn",
+                "message": "systemd linger is off: the daemon and running jobs stop when you "
+                "log out of every session",
+                "hint": "loginctl enable-linger",
+            }
+        )
+    return out
 
 
 @app.command("doctor")
