@@ -3,7 +3,7 @@
 A lightweight, VRAM-based GPU job queue shared by several research projects. Its primary users are **AI coding agents**: they submit experiments to `gpuq` instead of picking GPUs themselves, and gpuq packs jobs onto GPUs by available VRAM.
 
 - Spec: [`docs/PLAN-1.md`](docs/PLAN-1.md) · implementation split and Phase 0 notes: [`docs/IMPL-PLAN.md`](docs/IMPL-PLAN.md) · component contracts: [`docs/contracts.md`](docs/contracts.md)
-- gpuq uses only the GPUs listed in its config (UUID-verified). The example config ([`configs/example.yaml`](configs/example.yaml)) shows the setup it was built for: two local B200s (GPU 1 and 2 of 8) and one RTX 5090 on an SSH host `rtx5090`.
+- gpuq uses only the GPUs listed in its config (by nvidia-smi index; a UUID pin is optional). The example config ([`configs/example.yaml`](configs/example.yaml)) shows the setup it was built for: two local B200s (GPU 1 and 2 of 8) and one RTX 5090 on an SSH host `rtx5090`.
 
 ## How it works
 
@@ -34,9 +34,9 @@ There is no systemd unit to install. The daemon starts automatically on the firs
 
 ## Configure
 
-`~/.config/gpuq/config.yaml` (template: [`configs/example.yaml`](configs/example.yaml); gpuq has no built-in hosts, so list your own GPUs and their UUIDs; env `GPUQ_CONFIG` overrides the path). Restart the daemon after editing (`gpuq daemon stop`; running jobs keep running).
+`~/.config/gpuq/config.yaml` (template: [`configs/example.yaml`](configs/example.yaml); gpuq has no built-in hosts, so list the GPU indices it may use; env `GPUQ_CONFIG` overrides the path). Restart the daemon after editing (`gpuq daemon stop`; running jobs keep running).
 
-- `hosts`: the allowlist. Local GPUs need their `uuid`; a mismatch disables that GPU.
+- `hosts`: the allowlist of GPU indices. An optional `uuid` per GPU pins it: a mismatch disables that GPU.
 - `projects`: local hosts are allowed for every project. **SSH hosts only when enabled per project**, with remote paths. There is no code or data sync, and results stay on the remote host:
 
   ```yaml
@@ -81,7 +81,7 @@ Run `gpuq agent-setup` in each research project. It inserts a short marked block
 |---|---|
 | `error[DAEMON_UNAVAILABLE]` | `gpuq daemon start`; see `~/.local/share/gpuq/daemon.log`. |
 | Job stays PENDING | `gpuq explain ID` shows the per-GPU shortfall, drain state and dependency status. |
-| GPU shows `UNAVAILABLE` | NVML query failed or the UUID changed: nothing new is placed there. Check `gpuq doctor`. |
+| GPU shows `UNAVAILABLE` | NVML query failed or a pinned UUID changed: nothing new is placed there. Check `gpuq doctor`. |
 | rtx5090 `UNAVAILABLE` | SSH or agent problem; remote jobs keep running and keep their reservations. Re-run `scripts/install_remote_agent.sh rtx5090` after upgrading gpuq. |
 | Job flagged `state_uncertain` / `host_unreachable` | Its state could not be verified. The reservation is held until evidence arrives; nothing is killed. |
 | OOM | The job is retried once automatically with ×1.25 reservation (unless `--no-retry`). Then `gpuq show ID` shows the observed peak and a suggested `gpuq retry ID --vram X`. |

@@ -25,7 +25,7 @@ DEFAULT_CONFIG_PATH = "~/.config/gpuq/config.yaml"
 class GpuConfig:
     physical_index: int
     model: str
-    uuid: str | None = None  # required for local GPUs (allowlist is UUID-verified)
+    uuid: str | None = None  # optional pin: if set, a GPU whose UUID differs is disabled
 
 
 @dataclass(frozen=True)
@@ -176,8 +176,6 @@ def _parse_hosts(raw: dict[str, Any]) -> dict[str, HostConfig]:
         gpus = tuple(_build(GpuConfig, g) for g in h.pop("gpus", []))
         if h.get("type") not in ("local", "ssh"):
             raise _err(f"host {name!r}: type must be 'local' or 'ssh'")
-        if h["type"] == "local" and any(g.uuid is None for g in gpus):
-            raise _err(f"host {name!r}: local GPUs need a uuid (allowlist verification)")
         hosts[name] = HostConfig(name=name, gpus=gpus, **h)
     return hosts
 

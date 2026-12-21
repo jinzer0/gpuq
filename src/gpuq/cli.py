@@ -967,7 +967,7 @@ def _local_checks(state: State) -> tuple[list[dict[str, Any]], Config | None]:
                     "level": "error",
                     "message": "no hosts configured: gpuq has no built-in GPUs, nothing can run",
                     "hint": "copy configs/example.yaml to ~/.config/gpuq/config.yaml and list "
-                    "your GPUs (local GPUs need their UUID from nvidia-smi)",
+                    "the GPU indices gpuq may use",
                 }
             )
     except GpuqError as e:

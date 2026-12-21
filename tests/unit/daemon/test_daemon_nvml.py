@@ -110,6 +110,17 @@ def test_uuid_mismatch_marks_gpu_not_ok_on_every_snapshot():
     assert all(s.ok for s in b.snapshot())  # verified again each time
 
 
+def test_local_gpus_without_uuid_are_used_by_index_unverified():
+    host = config_from_dict(
+        {"hosts": {"local": {"type": "local", "gpus": [{"physical_index": 1, "model": "B200"}]}}}
+    ).hosts["local"]
+    nv = FakeNvml()
+    nv.uuids[1] = "GPU-anything"
+    (s,) = _backend(nv, host).snapshot()
+    assert s.ok and s.uuid == "GPU-anything"  # reported, not checked
+    assert set(nv.touched) == {1}
+
+
 def test_per_gpu_query_failure_is_not_ok_but_does_not_raise():
     nv = FakeNvml()
     nv.fail_mem.add(1)
