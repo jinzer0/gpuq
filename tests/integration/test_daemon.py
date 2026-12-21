@@ -6,6 +6,7 @@ module in tests/unit/daemon/, found via PYTHONPATH). No GPU, SSH or real executo
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 import threading
@@ -23,6 +24,7 @@ HARNESS = TESTS / "unit" / "daemon"
 sys.path.insert(0, str(HARNESS))
 
 from daemon_harness import rpc  # noqa: E402
+from fakes import TEST_HOSTS  # noqa: E402
 
 
 @pytest.fixture
@@ -35,6 +37,7 @@ def real_config(config, tmp_path, monkeypatch):
         f"  database: {s.database}\n  jobs_dir: {s.jobs_dir}\n  socket: {s.socket}\n"
         f"  lock_file: {s.lock_file}\n  daemon_log: {s.daemon_log}\n"
         "projects: {}\n"
+        f"hosts: {json.dumps(TEST_HOSTS)}\n"  # JSON is valid YAML
     )
     monkeypatch.setenv("GPUQ_CONFIG", str(cfg_file))
     monkeypatch.setenv("GPUQ_WIRING", "fake_wiring:build_components")

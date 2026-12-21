@@ -239,3 +239,31 @@ class FakeEngine:
                     placements.append(Placement(job.id, chosen, need))
                     break
         return SchedulerOutput(tuple(placements), (), (), {}, solver="bfd")
+
+
+# The hosts the test suite is written against (gpuq has no built-in hosts): two local B200s
+# at physical indices 1 and 2 and one RTX 5090 on an ssh host. UUIDs are fake.
+TEST_HOSTS = {
+    "local": {
+        "type": "local",
+        "safety_buffer_mib": 2048,
+        "gpus": [
+            {
+                "physical_index": 1,
+                "model": "B200",
+                "uuid": "GPU-00000000-0000-4000-8000-000000000001",
+            },
+            {
+                "physical_index": 2,
+                "model": "B200",
+                "uuid": "GPU-00000000-0000-4000-8000-000000000002",
+            },
+        ],
+    },
+    "rtx5090": {
+        "type": "ssh",
+        "hostname": "rtx5090",
+        "safety_buffer_mib": 1024,
+        "gpus": [{"physical_index": 0, "model": "RTX5090"}],
+    },
+}

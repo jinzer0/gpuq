@@ -39,7 +39,7 @@
 
 ### 1.4 환경 및 사용자 범위
 
-- 사용자는 `tmluser3` 한 명이다. 모든 프로젝트는 같은 계정에서 실행된다.
+- 사용자는 `<user>` 한 명이다. 모든 프로젝트는 같은 계정에서 실행된다.
   - Unix Socket 권한은 0600. 멀티유저 인증은 범위 밖이다.
 - 프로젝트 이름 `gpuq`, 모든 기능은 `gpuq` CLI로 제공한다.
 
@@ -57,9 +57,9 @@
 
 - 실제 용량은 NVML/nvidia-smi로 조회하고 하드코딩하지 않는다. 내부 단위는 MiB.
 - 확인된 사실:
-  - 로컬 GPU 1·2는 현재 외부 프로세스(vLLM EngineCore, sft 등 전부 tmluser3 소유)로 거의 가득 차 있다. 도입 초기에는 대부분의 작업이 대기하게 된다.
+  - 로컬 GPU 1·2는 현재 외부 프로세스(vLLM EngineCore, sft 등 전부 `<user>` 소유)로 거의 가득 차 있다. 도입 초기에는 대부분의 작업이 대기하게 된다.
   - 컨테이너 환경이 아니어서 NVML에서 프로세스별 PID/VRAM 조회가 가능하다.
-  - 로컬 Python 3.14, rtx5090 Python 3.12(접속 계정 tmluser2). ortools/nvidia-ml-py는 두 버전 모두 설치 가능.
+  - 로컬 Python 3.14, rtx5090 Python 3.12(접속 계정 `<remote-user>`). ortools/nvidia-ml-py는 두 버전 모두 설치 가능.
   - rtx5090은 다른 사용자가 데스크톱 세션으로 로그인해 있다. 안전 여유분을 Host별로 따로 둔다.
 
 ### 2.2 로컬 GPU Allowlist
@@ -688,7 +688,7 @@ projects:
 ```text
 gpuq/
 ├── pyproject.toml  README.md  CLAUDE.md  AGENTS.md  PLAN-1.md
-├── configs/        default.yaml  projects.example.yaml
+├── configs/        example.yaml  projects.example.yaml
 ├── src/gpuq/
 │   ├── cli.py daemon.py config.py models.py database.py ipc.py
 │   ├── scheduler/  engine.py optimizer.py reservation.py dependencies.py
@@ -914,7 +914,7 @@ Profiling Run과 유사 실험 추정, 단계별 VRAM 프로파일링, 동적 �
 | 제거 | 구현되지 않을 설정 플래그(불변 원칙으로 이동), 전역 `export CUDA_VISIBLE_DEVICES=1,2` 예시, UUID 기반 CUDA_VISIBLE_DEVICES, 6개 알고리즘 비교 |
 | 순서 | Agent 연동(Phase 3)을 원격(Phase 5)보다 앞으로 |
 | Agent 친화 | §13A 신설: CLI가 단일 출처인 자기 설명형 `gpuq`/`help`(+`--json`, `agents`), 오류 코드+hint, 공통 종료 코드, `explain`, `--dry-run`, 토큰 절약형 조회, `agent-setup`(CLAUDE.md/AGENTS.md 마커 블록). CLAUDE.md에는 짧은 포인터만 둠. §1.2A로 "Agent 우선 인터페이스"를 목표로 격상, 명령어/출력 설계 규칙(§13A.1a/b) 추가 |
-| 사용자 범위 | tmluser3 단독, 소켓 0600 |
+| 사용자 범위 | `<user>` 단독, 소켓 0600 |
 
 ## 부록 B. rev.2.1 승인 변경 (2026-12-08)
 

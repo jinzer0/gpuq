@@ -11,7 +11,10 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent))  # make `import fakes` work
 
-from fakes import FakeClock  # noqa: E402
+from fakes import (
+    TEST_HOSTS,
+    FakeClock,  # noqa: E402
+)
 
 from gpuq.config import Config, config_from_dict  # noqa: E402
 
@@ -43,6 +46,7 @@ def config(gpuq_home: Path) -> Config:
                 "lock_file": str(gpuq_home / "daemon.lock"),
                 "daemon_log": str(gpuq_home / "daemon.log"),
             },
+            "hosts": TEST_HOSTS,
             "projects": {"remote-ok": {"rtx5090": {"enabled": True}}},
         }
     )

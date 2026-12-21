@@ -1,15 +1,18 @@
-# gpuq default configuration (PLAN-1 §17). Copy to ~/.config/gpuq/config.yaml and edit.
+# Example gpuq configuration (PLAN-1 §17). Copy to ~/.config/gpuq/config.yaml and edit.
+# gpuq has no built-in hosts: list every GPU it may use. Only listed GPUs are ever used.
+# Local GPUs need their UUID (`nvidia-smi --query-gpu=index,uuid --format=csv`); a GPU whose
+# UUID does not match is disabled. This example: two local GPUs and one GPU on an ssh host.
 hosts:
   local:
     type: local
     safety_buffer_mib: 2048
     gpus:
-      - {physical_index: 1, model: B200, uuid: GPU-a49aac58-1076-d753-e327-f428a83fc3ea}
-      - {physical_index: 2, model: B200, uuid: GPU-ef96b875-c754-c8ec-6ca5-1d8668842196}
+      - {physical_index: 1, model: B200, uuid: GPU-REPLACE-WITH-UUID-OF-GPU-1}
+      - {physical_index: 2, model: B200, uuid: GPU-REPLACE-WITH-UUID-OF-GPU-2}
   rtx5090:
     type: ssh
     hostname: rtx5090
-    safety_buffer_mib: 1024        # desktop session uses little
+    safety_buffer_mib: 1024        # memory kept free for other users of that GPU
     agent_path: ~/.local/share/gpuq/agent/gpuq_agent.py
     gpus:
       - {physical_index: 0, model: RTX5090}

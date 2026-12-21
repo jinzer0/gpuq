@@ -650,8 +650,8 @@ def test_doctor_checks(env):
     from dataclasses import replace
 
     uuids = {
-        1: "GPU-a49aac58-1076-d753-e327-f428a83fc3ea",
-        2: "GPU-ef96b875-c754-c8ec-6ca5-1d8668842196",
+        1: "GPU-00000000-0000-4000-8000-000000000001",
+        2: "GPU-00000000-0000-4000-8000-000000000002",
     }
     env.local.snapshots = [replace(s, uuid=uuids[s.ref.index]) for s in env.local.snapshots]
     env.tick()

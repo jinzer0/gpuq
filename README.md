@@ -3,7 +3,7 @@
 A lightweight, VRAM-based GPU job queue shared by several research projects. Its primary users are **AI coding agents**: they submit experiments to `gpuq` instead of picking GPUs themselves, and gpuq packs jobs onto GPUs by available VRAM.
 
 - Spec: [`docs/PLAN-1.md`](docs/PLAN-1.md) · implementation split and Phase 0 notes: [`docs/IMPL-PLAN.md`](docs/IMPL-PLAN.md) · component contracts: [`docs/contracts.md`](docs/contracts.md)
-- Managed GPUs (default config): local B200 **GPU 1 and 2 only** (UUID-verified), and the RTX 5090 on `rtx5090` via SSH.
+- gpuq uses only the GPUs listed in its config (UUID-verified). The example config ([`configs/example.yaml`](configs/example.yaml)) shows the setup it was built for: two local B200s (GPU 1 and 2 of 8) and one RTX 5090 on an SSH host `rtx5090`.
 
 ## How it works
 
@@ -34,7 +34,7 @@ There is no systemd unit. The daemon starts automatically on the first command t
 
 ## Configure
 
-`~/.config/gpuq/config.yaml` (template: [`configs/default.yaml`](configs/default.yaml); env `GPUQ_CONFIG` overrides the path). Restart the daemon after editing (`gpuq daemon stop`; running jobs keep running).
+`~/.config/gpuq/config.yaml` (template: [`configs/example.yaml`](configs/example.yaml); gpuq has no built-in hosts, so list your own GPUs and their UUIDs; env `GPUQ_CONFIG` overrides the path). Restart the daemon after editing (`gpuq daemon stop`; running jobs keep running).
 
 - `hosts`: the allowlist. Local GPUs need their `uuid`; a mismatch disables that GPU.
 - `projects`: local hosts are allowed for every project. **SSH hosts only when enabled per project**, with remote paths. There is no code or data sync, and results stay on the remote host:
@@ -43,8 +43,8 @@ There is no systemd unit. The daemon starts automatically on the first command t
   projects:
     protein-research:
       local:   {working_directory: /home/me/protein}
-      rtx5090: {enabled: true, working_directory: /home/tmluser2/protein,
-                python: /home/tmluser2/miniconda3/envs/research/bin/python}
+      rtx5090: {enabled: true, working_directory: /home/<remote-user>/protein,
+                python: /home/<remote-user>/miniconda3/envs/research/bin/python}
   ```
 
   For remote jobs, a leading `python`/`python3` in the command is replaced by the project's remote `python`. The cwd is mapped from the local to the remote `working_directory`. Only experiment-related env vars are forwarded (`HF_*`, `WANDB_*`, `TORCH*`, `NCCL_*`, secrets …), never `PATH`, `HOME` or `CONDA_*`.
@@ -95,3 +95,7 @@ uv run ruff check src tests && uv run ruff format src tests
 ```
 
 Tests never touch real GPUs, SSH or `~/.local/share/gpuq`. See [`CLAUDE.md`](CLAUDE.md).
+
+## License
+
+Apache License 2.0. See [`LICENSE`](LICENSE).

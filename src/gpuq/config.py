@@ -1,4 +1,5 @@
-"""Configuration (PLAN §17). Loads ``configs/default.yaml`` semantics from code defaults,
+"""Configuration (PLAN §17). Code defaults follow ``configs/example.yaml`` minus its hosts
+(gpuq has no built-in hosts),
 then overlays ``~/.config/gpuq/config.yaml`` (or ``$GPUQ_CONFIG``).
 
 Paths are expanded (``~``). Only values that can legitimately change are configurable;
@@ -145,30 +146,9 @@ class Config:
         return Path(os.path.expanduser(value))
 
 
-DEFAULT_HOSTS: dict[str, Any] = {
-    "local": {
-        "type": "local",
-        "safety_buffer_mib": 2048,
-        "gpus": [
-            {
-                "physical_index": 1,
-                "model": "B200",
-                "uuid": "GPU-a49aac58-1076-d753-e327-f428a83fc3ea",
-            },
-            {
-                "physical_index": 2,
-                "model": "B200",
-                "uuid": "GPU-ef96b875-c754-c8ec-6ca5-1d8668842196",
-            },
-        ],
-    },
-    "rtx5090": {
-        "type": "ssh",
-        "hostname": "rtx5090",
-        "safety_buffer_mib": 1024,
-        "gpus": [{"physical_index": 0, "model": "RTX5090"}],
-    },
-}
+# No built-in hosts: every installation lists its own GPUs (see configs/example.yaml).
+# With no hosts configured nothing can be placed and `gpuq doctor` reports it.
+DEFAULT_HOSTS: dict[str, Any] = {}
 
 
 def _err(msg: str) -> GpuqError:

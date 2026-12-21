@@ -960,6 +960,16 @@ def _local_checks(state: State) -> tuple[list[dict[str, Any]], Config | None]:
         cfg = state.config()
         src = cfg.source_path or "built-in defaults (no config file)"
         checks.append({"name": "config", "level": "ok", "message": f"loaded from {src}"})
+        if not cfg.hosts:
+            checks.append(
+                {
+                    "name": "hosts",
+                    "level": "error",
+                    "message": "no hosts configured: gpuq has no built-in GPUs, nothing can run",
+                    "hint": "copy configs/example.yaml to ~/.config/gpuq/config.yaml and list "
+                    "your GPUs (local GPUs need their UUID from nvidia-smi)",
+                }
+            )
     except GpuqError as e:
         checks.append(
             {

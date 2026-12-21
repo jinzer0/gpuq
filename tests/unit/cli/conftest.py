@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import sys
@@ -12,6 +13,7 @@ from types import SimpleNamespace
 
 import pytest
 from cli_fake_daemon import FakeDaemon, status_data
+from fakes import TEST_HOSTS
 
 import gpuq.daemon
 from gpuq.cli import run
@@ -34,7 +36,10 @@ def cli_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[SimpleN
     sockdir = tempfile.mkdtemp(prefix="gq")  # AF_UNIX paths must be short
     sock = os.path.join(sockdir, "d.sock")
     cfg = tmp_path / "config.yaml"
-    cfg.write_text(f"storage:\n  socket: {sock}\n  daemon_log: {tmp_path / 'daemon.log'}\n")
+    cfg.write_text(
+        f"storage:\n  socket: {sock}\n  daemon_log: {tmp_path / 'daemon.log'}\n"
+        f"hosts: {json.dumps(TEST_HOSTS)}\n"  # JSON is valid YAML
+    )
     work = tmp_path / "work"
     work.mkdir()
     monkeypatch.setenv("GPUQ_CONFIG", str(cfg))

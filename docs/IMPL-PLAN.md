@@ -47,7 +47,7 @@ src/gpuq/contracts/
 ├── ipc.py                # 요청/응답 메시지 스키마 (JSON lines) + 명령 목록
 └── jobdir.py             # 작업 디렉터리 파일 형식 상수와 meta 스키마 (stdlib만 사용)
 src/gpuq/config.py        # Config dataclass + YAML 로더 + 기본값 (PLAN §17)
-configs/default.yaml  configs/projects.example.yaml
+configs/example.yaml  configs/projects.example.yaml
 tests/conftest.py         # 공용 fixture: tmp config, FakeGpuBackend, FakeClock
 tests/fakes.py            # Protocol별 Fake 구현 (Worker가 공용으로 사용)
 docs/contracts.md         # 계약 설명서 (Worker 브리핑용)

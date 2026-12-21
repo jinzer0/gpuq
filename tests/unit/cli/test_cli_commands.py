@@ -473,3 +473,10 @@ def test_daemon_status_down(cli):
 def test_daemon_start_failure(cli):
     r = cli("daemon", "start")
     assert r.code == 5 and "error[DAEMON_UNAVAILABLE]" in r.err and "hint:" in r.err
+
+
+def test_doctor_reports_missing_hosts(cli, cli_env):
+    cli_env.cfg.write_text("storage:\n  socket: " + cli_env.sock + "\n")  # no hosts
+    r = cli("doctor", "--json")
+    checks = {c["name"]: c for c in json.loads(r.out)["checks"]}
+    assert checks["hosts"]["level"] == "error" and "configs/example.yaml" in checks["hosts"]["hint"]
