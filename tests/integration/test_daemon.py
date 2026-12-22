@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import sys
 import threading
 import time
@@ -183,46 +184,86 @@ def test_load_components_error_is_gpuq_error(real_config, monkeypatch):
         assert "gpuq.wiring" in e.message
 
 
-# --------------------------------------------------------------------- systemd user scope
+# --------------------------------------------------------------------- systemd user service
 
-from gpuq import scope as scope_mod  # noqa: E402
-
-
-def test_scope_wrap_builds_transient_user_scope():
-    argv = scope_mod.wrap(["python", "-m", "gpuq.daemon"], "gpuq-daemon")
-    assert argv[:5] == ["systemd-run", "--user", "--scope", "--quiet", "--collect"]
-    assert argv[5].startswith("--unit=gpuq-daemon-")
-    assert "--property=TasksMax=infinity" in argv
-    assert argv[argv.index("--") + 1 :] == ["python", "-m", "gpuq.daemon"]
+from gpuq import userunit  # noqa: E402
 
 
-def test_scope_disabled_by_env():
-    ok, reason = scope_mod.support({"GPUQ_SYSTEMD_SCOPE": "0"})
-    assert not ok and "GPUQ_SYSTEMD_SCOPE" in reason
+def test_unit_argv_builds_transient_user_service(real_config, monkeypatch):
+    monkeypatch.setenv("HF_TOKEN", "hunter2")  # never handed to the daemon service
+    argv = daemon_mod.unit_argv(real_config)
+    assert argv[:4] == ["systemd-run", "--user", "--quiet", "--collect"]
+    assert "--scope" not in argv  # a service is forked by systemd, outside the caller's tree
+    unit = next(a for a in argv if a.startswith("--unit="))
+    assert unit.startswith("--unit=gpuq-daemon-")
+    for prop in ("KillMode=process", "OOMPolicy=continue", "TasksMax=infinity"):
+        assert f"--property={prop}" in argv
+    setenv = {a.split("=", 1)[1].split("=", 1)[0] for a in argv if a.startswith("--setenv=")}
+    assert {"PATH", "GPUQ_CONFIG", "GPUQ_WIRING", "PYTHONPATH", "GPUQ_LOCK_WAIT_S"} <= setenv
+    assert "HF_TOKEN" not in setenv and "GPUQ_LOCK_FD" not in setenv
+    assert argv[argv.index("--") + 1 :] == [sys.executable, "-m", "gpuq.daemon"]
 
 
-def test_failed_scope_start_falls_back_to_plain_spawn(real_config, monkeypatch):
-    """systemd-run failing (exits before the daemon comes up) -> plain detached daemon."""
+def test_systemd_disabled_by_env():
+    ok, reason = userunit.support({"GPUQ_SYSTEMD": "0"})
+    assert not ok and "GPUQ_SYSTEMD" in reason
+
+
+def test_failed_unit_start_falls_back_to_plain_spawn(real_config, monkeypatch):
+    """systemd-run failing -> plain detached daemon that inherits the flock."""
     cfg = real_config
-    monkeypatch.setattr(scope_mod, "support", lambda env=None: (True, "ok"))
+    monkeypatch.setattr(userunit, "support", lambda env=None: (True, "ok"))
     monkeypatch.setattr(
-        scope_mod, "wrap", lambda argv, prefix: [sys.executable, "-c", "raise SystemExit(1)"]
+        daemon_mod, "unit_argv", lambda config: [sys.executable, "-c", "raise SystemExit(1)"]
     )
     assert daemon_mod.ensure_running(cfg, 20.0) is True
     info = _status(cfg)
     assert os.getsid(info["pid"]) == info["pid"]
 
 
-@pytest.mark.skipif(not scope_mod.support({})[0], reason="no systemd user manager on this machine")
-def test_daemon_runs_in_its_own_systemd_scope(real_config, monkeypatch):
-    """Real systemd-run: the daemon lands in gpuq-daemon-*.scope, keeps the flock, stops."""
+def test_daemon_waits_for_the_starters_flock(real_config, monkeypatch):
+    """Started as a service, the daemon takes the flock itself once the starter lets go."""
     cfg = real_config
-    monkeypatch.setenv("GPUQ_SYSTEMD_SCOPE", "1")
+    fd = daemon_mod.open_lock_file(cfg)
+    assert daemon_mod.try_lock(fd)
+    monkeypatch.setenv("GPUQ_LOCK_WAIT_S", "15")
+    monkeypatch.delenv("GPUQ_LOCK_FD", raising=False)
+    log = open(cfg.path(cfg.storage.daemon_log), "ab")
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "gpuq.daemon"], stdout=log, stderr=log, start_new_session=True
+    )
+    try:
+        time.sleep(0.5)
+        assert proc.poll() is None  # still waiting for the lock, not exited
+        os.close(fd)
+        fd = -1
+        deadline = time.monotonic() + 15
+        while not daemon_mod.socket_connectable(str(cfg.path(cfg.storage.socket))):
+            assert time.monotonic() < deadline and proc.poll() is None
+            time.sleep(0.05)
+    finally:
+        if fd >= 0:
+            os.close(fd)
+        daemon_mod.stop(cfg, 15.0)
+        proc.wait(15)
+        log.close()
+
+
+@pytest.mark.skipif(not userunit.support({})[0], reason="no systemd user manager on this machine")
+def test_daemon_runs_as_systemd_service_outside_the_callers_tree(real_config, monkeypatch):
+    """Real systemd-run: the daemon is gpuq-daemon-*.service, forked by the user manager (not a
+    descendant of this test), single instance, and stops cleanly."""
+    cfg = real_config
+    monkeypatch.setenv("GPUQ_SYSTEMD", "1")
     assert daemon_mod.ensure_running(cfg, 20.0) is True
     pid = _status(cfg)["pid"]
-    unit = scope_mod.current_unit(pid)
-    assert unit and unit.startswith("gpuq-daemon-") and unit.endswith(".scope")
-    # the flock was handed over through systemd-run: a second starter does not start another
+    unit = userunit.current_unit(pid)
+    assert unit and unit.startswith("gpuq-daemon-") and unit.endswith(".service")
+    ancestors, p = set(), pid
+    while p > 1:
+        p = int(Path(f"/proc/{p}/stat").read_text().rsplit(")", 1)[1].split()[1])
+        ancestors.add(p)
+    assert os.getpid() not in ancestors  # outside the caller's process tree
     assert daemon_mod.ensure_running(cfg, 5.0) is True
     assert _status(cfg)["pid"] == pid
     assert daemon_mod.stop(cfg, 15.0) is True

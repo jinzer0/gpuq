@@ -999,15 +999,15 @@ def _local_checks(state: State) -> tuple[list[dict[str, Any]], Config | None]:
 
 
 def _scope_checks() -> list[dict[str, Any]]:
-    from gpuq import scope
+    from gpuq import userunit
 
-    ok, reason = scope.support()
+    ok, reason = userunit.support()
     if not ok:
         return [
             {
-                "name": "daemon_scope",
+                "name": "daemon_service",
                 "level": "warn",
-                "message": f"no systemd user scope ({reason}): an auto-started daemon stops "
+                "message": f"no systemd user service ({reason}): an auto-started daemon may stop "
                 "when the terminal/agent session that started it ends",
                 "hint": "start the daemon from a long-lived shell (tmux/screen) or enable "
                 "a systemd user manager",
@@ -1015,13 +1015,13 @@ def _scope_checks() -> list[dict[str, Any]]:
         ]
     out = [
         {
-            "name": "daemon_scope",
+            "name": "daemon_service",
             "level": "ok",
-            "message": "daemon starts in its own "
-            "systemd user scope (survives the session that started it)",
+            "message": "daemon starts as a transient systemd user service "
+            "(survives the session that started it)",
         }
     ]
-    if scope.linger_enabled() is False:
+    if userunit.linger_enabled() is False:
         out.append(
             {
                 "name": "linger",

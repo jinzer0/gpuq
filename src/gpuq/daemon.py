@@ -27,7 +27,7 @@ import threading
 import time
 from collections.abc import Callable
 
-from gpuq import scope
+from gpuq import userunit
 from gpuq.config import DEFAULT_CONFIG_PATH, Config, load_config
 from gpuq.contracts import ipc
 from gpuq.contracts.errors import ErrorCode, GpuqError
@@ -154,9 +154,14 @@ class Daemon:
                 self._owns_lock = True
             else:
                 fd = open_lock_file(self.config)
-                if not try_lock(fd):
-                    os.close(fd)
-                    return False
+                # started as a systemd service: the starter still holds the flock for a moment
+                wait_s = float(os.environ.get(userunit.LOCK_WAIT_ENV) or 0)
+                deadline = time.monotonic() + wait_s
+                while not try_lock(fd):
+                    if time.monotonic() >= deadline:
+                        os.close(fd)
+                        return False
+                    time.sleep(0.05)
                 self._lock_fd = fd
                 self._owns_lock = True
         with contextlib.suppress(OSError):
@@ -249,7 +254,7 @@ class Daemon:
             "daemon listening on %s (pid %d, cgroup %s)",
             self.ipc.socket_path,
             os.getpid(),
-            scope.current_unit(),
+            userunit.current_unit(),
         )
         await self._stop_async.wait()
         await self.ipc.stop()
@@ -326,41 +331,39 @@ def ensure_running(config: Config, timeout_s: float = 10.0) -> bool:
     """Start the daemon in the background if it is not running (flock-serialized) and wait
     until its socket accepts connections. Returns True if a daemon is reachable.
 
-    The daemon is started in its own systemd user scope when possible (see ``gpuq.scope``) so
-    it survives the end of the session that started it; if that fails it falls back to a
-    plain detached spawn."""
+    The daemon is started as a transient systemd user service when possible (see
+    ``gpuq.userunit``) so it survives the end of the session that started it; if that fails it
+    falls back to a plain detached spawn that inherits the flock."""
     sock = _socket_path(config)
     deadline = time.monotonic() + timeout_s
     if socket_connectable(sock):
         return True
-    use_scope = scope.support()[0]
+    use_unit = userunit.support()[0]
     fd = open_lock_file(config)
     try:
         while time.monotonic() < deadline:
             if socket_connectable(sock):
                 return True
             if try_lock(fd):
-                # nobody runs or is starting a daemon: we start it and hand it the lock
+                # nobody runs or is starting a daemon: we start it
                 if socket_connectable(sock):
                     return True
-                proc = _spawn(config, fd, use_scope)
+                if use_unit:
+                    ok = _start_unit(config)
+                    os.close(fd)  # the service takes the flock itself (it waits for it)
+                    fd = -1
+                    if ok:
+                        return _wait_socket(sock, deadline, None)
+                    log.warning(
+                        "starting the daemon as a systemd user service failed; starting it plainly"
+                    )
+                    use_unit = False
+                    fd = open_lock_file(config)
+                    continue
+                proc = _spawn(config, fd)
                 os.close(fd)  # the child's copy keeps the flock
                 fd = -1
-                while time.monotonic() < deadline:
-                    if socket_connectable(sock):
-                        return True
-                    if proc.poll() is not None:
-                        break
-                    time.sleep(0.05)
-                else:
-                    return False
-                if not use_scope:
-                    return False
-                # systemd-run failed (or the scoped daemon died at once): retry plainly
-                log.warning("starting the daemon in a systemd scope failed; starting it plainly")
-                use_scope = False
-                fd = open_lock_file(config)
-                continue
+                return _wait_socket(sock, deadline, proc)
             time.sleep(0.05)  # another starter (or the daemon) holds the lock: wait for it
         return socket_connectable(sock)
     finally:
@@ -368,23 +371,69 @@ def ensure_running(config: Config, timeout_s: float = 10.0) -> bool:
             os.close(fd)
 
 
-def daemon_argv(use_scope: bool) -> list[str]:
-    argv = [sys.executable, "-m", "gpuq.daemon"]
-    return scope.wrap(argv, "gpuq-daemon") if use_scope else argv
+def _wait_socket(sock: str, deadline: float, proc: subprocess.Popen | None) -> bool:
+    while time.monotonic() < deadline:
+        if socket_connectable(sock):
+            return True
+        if proc is not None and proc.poll() is not None:
+            return False
+        time.sleep(0.05)
+    return False
 
 
-def _spawn(config: Config, lock_fd: int, use_scope: bool = False) -> subprocess.Popen:
-    log_path = config.path(config.storage.daemon_log)
-    log_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+def _daemon_env(config: Config) -> dict[str, str]:
     env = dict(os.environ)
-    env[LOCK_FD_ENV] = str(lock_fd)
     if config.source_path and "GPUQ_CONFIG" not in env:
         env["GPUQ_CONFIG"] = config.source_path
-    if use_scope:
-        env = scope.scope_env(env)
-    with open(log_path, "ab") as logf:
+    return env
+
+
+def _log_path(config: Config) -> str:
+    log_path = config.path(config.storage.daemon_log)
+    log_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return str(log_path)
+
+
+def unit_argv(config: Config) -> list[str]:
+    env = _daemon_env(config)
+    env[userunit.LOCK_WAIT_ENV] = "15"
+    env.pop(LOCK_FD_ENV, None)
+    return userunit.wrap(
+        [sys.executable, "-m", "gpuq.daemon"],
+        "gpuq-daemon",
+        env,
+        _log_path(config),
+        os.path.expanduser("~"),
+    )
+
+
+def _start_unit(config: Config) -> bool:
+    """Run the daemon as a transient user service; True once systemd has exec'd it."""
+    try:
+        cp = subprocess.run(
+            unit_argv(config),
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=15,
+            env=userunit.client_env(os.environ),
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as e:
+        log.warning("systemd-run failed: %s", e)
+        return False
+    if cp.returncode != 0:
+        log.warning("systemd-run exited %d: %s", cp.returncode, cp.stderr.strip()[:500])
+        return False
+    return True
+
+
+def _spawn(config: Config, lock_fd: int) -> subprocess.Popen:
+    env = _daemon_env(config)
+    env[LOCK_FD_ENV] = str(lock_fd)
+    with open(_log_path(config), "ab") as logf:
         return subprocess.Popen(
-            daemon_argv(use_scope),
+            [sys.executable, "-m", "gpuq.daemon"],
             stdin=subprocess.DEVNULL,
             stdout=logf,
             stderr=logf,

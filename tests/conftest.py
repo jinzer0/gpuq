@@ -20,10 +20,10 @@ from gpuq.config import Config, config_from_dict  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
-def _no_systemd_scope(monkeypatch):
-    """Daemons started by tests run as plain detached processes, not in a systemd user scope
-    (tests that exercise the scope set GPUQ_SYSTEMD_SCOPE themselves)."""
-    monkeypatch.setenv("GPUQ_SYSTEMD_SCOPE", "0")
+def _no_systemd_unit(monkeypatch):
+    """Daemons started by tests run as plain detached processes, not as systemd user services
+    (tests that exercise the service set GPUQ_SYSTEMD themselves)."""
+    monkeypatch.setenv("GPUQ_SYSTEMD", "0")
 
 
 @pytest.fixture

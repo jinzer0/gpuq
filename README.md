@@ -30,7 +30,7 @@ uv run gpuq doctor                        # checks config, daemon, GPUs, agent b
 scripts/install_remote_agent.sh rtx5090
 ```
 
-There is no systemd unit to install. The daemon starts automatically on the first command that needs it (`submit`, `run`, `wait` …), or manually with `gpuq daemon start`. On Linux with a systemd user manager it is started in its own transient scope (`systemd-run --user --scope`), so it keeps running after the terminal or agent session that started it ends; without one it falls back to a plain detached process and `gpuq doctor` warns. Keep `loginctl enable-linger` on so it also survives logout. For start at boot, add a user crontab entry: `@reboot cd ~/gpuq && uv run gpuq daemon start`.
+There is no systemd unit to install. The daemon starts automatically on the first command that needs it (`submit`, `run`, `wait` …), or manually with `gpuq daemon start`. On Linux with a systemd user manager it is started as a transient user service (`systemd-run --user`, nothing installed), so it keeps running after the terminal or agent session that started it ends (session managers kill their whole process tree, which `setsid` does not escape); without one it falls back to a plain detached process and `gpuq doctor` warns. `GPUQ_SYSTEMD=0` disables this. Keep `loginctl enable-linger` on so it also survives logout. For start at boot, add a user crontab entry: `@reboot cd ~/gpuq && uv run gpuq daemon start`.
 
 ## Configure
 

@@ -349,9 +349,18 @@ def test_wait_streams_state_changes_all_mode(env):
     def run():
         out["res"] = env.call("wait", job_ids=[a, b], timeout_s=20)
 
+    polled = threading.Event()
+    orig = env.db.get_jobs
+
+    def spy(ids):
+        r = orig(ids)
+        polled.set()
+        return r
+
+    env.db.get_jobs = spy  # type: ignore[method-assign]
     t = threading.Thread(target=run)
     t.start()
-    time.sleep(0.3)
+    assert polled.wait(10)  # wait has seen the initial states (a loaded machine is slow)
     finish(env, a, 0)
     env.tick(40)
     time.sleep(0.3)
