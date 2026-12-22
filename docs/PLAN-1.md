@@ -928,4 +928,5 @@ Profiling Run과 유사 실험 추정, 단계별 VRAM 프로파일링, 동적 �
 | 안전 여유분 | rtx5090 3072 → 1024 MiB (데스크톱 세션 사용량이 작음) |
 | 비밀 값 | `spec.json`(0600)이 정리 전까지 env(비밀 포함)를 보관하는 것은 허용한다 |
 | GPU UUID | 로컬 GPU의 `uuid`를 필수에서 선택으로 바꾼다. Allowlist는 nvidia-smi index 목록이고, `uuid`를 적은 GPU만 index↔UUID를 검증한다(불일치 시 사용 중단). 사용자가 자기 GPU 번호를 알고 있으므로 UUID 복사 부담을 없앤다(§3 UUID 기준 문구를 대체) |
+| 설정 반영 | 데몬이 설정 파일을 2초마다 확인해 바뀌면 다시 읽는다(재시작 불필요). GPU/Host 추가는 바로 배치 대상이 되고, 제거하면 새 배치만 멈추며 이미 실행 중인 작업은 끝까지 추적한다. 잘못된 파일이면 이전 설정을 유지하고 `gpuq doctor`가 오류로 알린다. `storage` 경로만 재시작해야 반영된다 |
 | 데몬 수명 | 자동 시작 시 `systemd-run --user --scope --collect -p TasksMax=infinity`로 데몬을 자기 transient scope(`gpuq-daemon-<rand>.scope`)에 띄운다. 설치하는 unit 파일은 없다. setsid만으로는 시작한 세션(터미널/Agent)의 cgroup에 남아 세션 종료 시 같이 죽기 때문이다. systemd user 관리자가 없거나 실패하면 기존 분리 실행으로 돌아가고 `gpuq doctor`가 경고한다. linger가 꺼져 있으면 경고만 한다(자동으로 켜지 않음). `GPUQ_SYSTEMD_SCOPE=0`으로 끈다 |

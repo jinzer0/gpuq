@@ -553,6 +553,13 @@ def doctor(mgr: JobManager) -> DoctorData:
             add("recovery", "warn", f"{len(hun)} job(s) on unreachable hosts", "check ssh access")
         else:
             add("recovery", "ok", "all active jobs reconciled")
+    if mgr.config_error:
+        add(
+            "config_reload",
+            "error",
+            f"edited config is invalid, daemon keeps the previous one: {mgr.config_error}",
+            "fix the config file; it is re-read automatically",
+        )
     for name, h in mgr.config.hosts.items():
         if not h.enabled:
             add(f"host:{name}", "ok", "disabled in config")

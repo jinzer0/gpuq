@@ -129,6 +129,33 @@ class JobManager:
             db, config.monitoring.metrics_interval_s, config.monitoring.metrics_retention_days
         )
         self._last_cleanup_check = 0.0
+        self.config_error: str | None = None  # last failed hot reload (config kept)
+
+    # ================================================================== config reload
+    def apply_config(self, config: Config, components: Components) -> None:
+        """Hot reload: switch to a new config and its backends/executors without a restart.
+
+        Running jobs are unaffected. Executors of hosts that disappeared are kept so jobs
+        still running there are tracked to the end; GPUs no longer listed get no new jobs.
+        Storage paths cannot change while running (the caller keeps the old ones)."""
+        with self.lock:
+            executors = dict(components.executors)
+            for host, ex in self.executors.items():
+                executors.setdefault(host, ex)
+            self.config = config
+            self.backends = components.backends
+            self.executors = executors
+            managed = set(config.managed_gpus())
+            self.snapshots = {r: s for r, s in self.snapshots.items() if r in managed}
+            self._last_poll = {h: t for h, t in self._last_poll.items() if h in self.backends}
+            self.host_errors = {h: e for h, e in self.host_errors.items() if h in self.backends}
+            old_pool = self._pool
+            self._pool = ThreadPoolExecutor(
+                max_workers=max(1, len(self.backends)), thread_name_prefix="gpuq-poll"
+            )
+            old_pool.shutdown(wait=False)
+            self.config_error = None
+        self.wake()
 
     # ================================================================== helpers
     def now(self) -> float:

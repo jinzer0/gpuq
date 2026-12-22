@@ -255,3 +255,6 @@ PLAN-1 부록 B 참고: `failed/` 시도 디렉터리, 작업 시작 대기 5분
 
 ### B.5 2026-12-21 데몬 수명
 데몬과 baseline 로거가 Agent 세션 종료와 함께 조용히 죽던 문제(세션 cgroup에 남음)를 해결: 자동 시작 시 `systemd-run --user --scope`로 자기 transient scope에 띄운다(`gpuq.scope`, 실패 시 기존 분리 실행으로 대체, `gpuq doctor`의 `daemon_scope`/`linger` 점검). 데몬 로그에 시작 시 cgroup, 종료 시 받은 신호를 남긴다. PLAN-1 부록 B "데몬 수명" 참고.
+
+### B.6 2026-12-22 설정 자동 반영
+데몬이 설정 파일을 2초마다 확인하고, 두 번 연속 같으면(쓰는 중인 파일 방지) 다시 읽어 `JobManager.apply_config`로 Host/GPU/스케줄러 설정을 교체한다. 제거된 Host의 실행기는 남겨 실행 중 작업을 끝까지 추적한다. 실패 시 이전 설정 유지 + doctor `config_reload` 오류. `storage`는 재시작 필요.

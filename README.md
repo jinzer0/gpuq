@@ -34,7 +34,7 @@ There is no systemd unit to install. The daemon starts automatically on the firs
 
 ## Configure
 
-`~/.config/gpuq/config.yaml` (template: [`configs/example.yaml`](configs/example.yaml); gpuq has no built-in hosts, so list the GPU indices it may use; env `GPUQ_CONFIG` overrides the path). Restart the daemon after editing (`gpuq daemon stop`; running jobs keep running; the next command starts it again). Adding a GPU index (e.g. borrowing a labmate's idle GPU) makes it usable at once; removing one stops new placements there while jobs already on it run to the end.
+`~/.config/gpuq/config.yaml` (template: [`configs/example.yaml`](configs/example.yaml); gpuq has no built-in hosts, so list the GPU indices it may use; env `GPUQ_CONFIG` overrides the path). The daemon re-reads the file within a few seconds of an edit; no restart needed. Adding a GPU index (e.g. borrowing a labmate's idle GPU) makes it usable at once; removing one stops new placements there while jobs already on it run to the end. An invalid edit is ignored (the previous config stays in effect) and reported by `gpuq doctor`. Only `storage` paths need a restart (`gpuq daemon stop`; running jobs keep running either way).
 
 - `hosts`: the allowlist of GPU indices. An optional `uuid` per GPU pins it: a mismatch disables that GPU.
 - `projects`: local hosts are allowed for every project. **SSH hosts only when enabled per project**, with remote paths. There is no code or data sync, and results stay on the remote host:

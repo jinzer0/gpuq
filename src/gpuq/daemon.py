@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import dataclasses
 import fcntl
 import importlib
 import logging
@@ -27,7 +28,7 @@ import time
 from collections.abc import Callable
 
 from gpuq import scope
-from gpuq.config import Config, load_config
+from gpuq.config import DEFAULT_CONFIG_PATH, Config, load_config
 from gpuq.contracts import ipc
 from gpuq.contracts.errors import ErrorCode, GpuqError
 from gpuq.core.components import Components
@@ -39,6 +40,7 @@ from gpuq.ipc_server import IpcServer
 log = logging.getLogger("gpuq.daemon")
 
 LOCK_FD_ENV = "GPUQ_LOCK_FD"
+CONFIG_CHECK_S = 2.0  # how often the daemon checks the config file for changes
 WIRING_ENV = "GPUQ_WIRING"
 
 
@@ -91,6 +93,27 @@ def load_components(config: Config) -> Components:
     return wiring.build_components(config)
 
 
+# =========================================================================== config reload
+
+
+def _default_config_path() -> str:
+    return os.path.expanduser(os.environ.get("GPUQ_CONFIG") or DEFAULT_CONFIG_PATH)
+
+
+def _file_sig(path: str | None) -> tuple[int, int, int] | None:
+    if not path:
+        path = _default_config_path()
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return (st.st_mtime_ns, st.st_size, st.st_ino)
+
+
+def _gpu_list(config: Config) -> str:
+    return ", ".join(str(r) for r in config.managed_gpus()) or "(none)"
+
+
 # =========================================================================== daemon
 
 
@@ -117,6 +140,9 @@ class Daemon:
         self._stop_requested = threading.Event()
         self._tick_thread: threading.Thread | None = None
         self.exit_code = 0
+        self._config_sig = _file_sig(config.source_path)
+        self._pending_sig: tuple[int, int, int] | None = None
+        self._next_config_check = 0.0
 
     # ------------------------------------------------------------------ lock
     def acquire_lock(self) -> bool:
@@ -164,6 +190,7 @@ class Daemon:
         assert mgr is not None
         interval = max(0.05, self.config.scheduler.poll_interval_s)
         while not self._stop_requested.is_set():
+            self.maybe_reload_config()
             try:
                 mgr.tick()
                 mgr.last_tick_error = None
@@ -172,6 +199,43 @@ class Daemon:
                 log.exception("tick failed")
             mgr.wake_event.wait(interval)
             mgr.wake_event.clear()
+
+    def maybe_reload_config(self, force: bool = False) -> bool:
+        """Re-read the config file when it changed (checked every ``CONFIG_CHECK_S``).
+        A change is applied once the file has been unchanged for one more check, so a file
+        caught mid-write (e.g. truncated to empty) is never loaded. A broken file is reported
+        (log, doctor) and the running config is kept. Returns True if a new config was applied."""
+        now = time.monotonic()
+        if not force and now < self._next_config_check:
+            return False
+        self._next_config_check = now + CONFIG_CHECK_S
+        path = self.config.source_path or _default_config_path()
+        sig = _file_sig(path)
+        if sig == self._config_sig:
+            self._pending_sig = None
+            return False
+        if sig != self._pending_sig:
+            self._pending_sig = sig  # changed: wait until it stops changing
+            return False
+        self._pending_sig = None
+        self._config_sig = sig
+        mgr = self.manager
+        assert mgr is not None
+        try:
+            new = load_config(path)
+            if new.storage != self.config.storage:
+                log.warning("config reload: storage paths changed; they apply after a restart")
+                new = dataclasses.replace(new, storage=self.config.storage)
+            components = load_components(new)
+        except Exception as e:  # noqa: BLE001 - keep running on the old config
+            msg = e.message if isinstance(e, GpuqError) else f"{type(e).__name__}: {e}"
+            mgr.config_error = msg
+            log.error("config reload failed, keeping the running config: %s", msg)
+            return False
+        mgr.apply_config(new, components)
+        self.config = new
+        log.info("config reloaded from %s: GPUs %s", path, _gpu_list(new))
+        return True
 
     async def _serve(self) -> None:
         assert self.ipc is not None
