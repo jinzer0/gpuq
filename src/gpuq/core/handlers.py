@@ -74,13 +74,16 @@ def wait_summary(mgr: JobManager, job: Job) -> str:
         return f"job {job.id} DEPENDENCY_FAILED: {why}"
     after = f" after {dur}" if dur else ""
     if st == JobState.OOM:
-        extra = mgr.db.get_extra(job.id).get("last_oom") or {}
-        reserved = extra.get("reserved_mib", job.reserved_mib_per_gpu)
+        extra = mgr.db.get_extra(job.id)
+        reserved = (extra.get("last_oom") or {}).get("reserved_mib", job.reserved_mib_per_gpu)
+        info = views.oom_info(mgr, job, extra)
+        head = f"job {job.id} OOM{after}{tail}; reserved {format_mib(reserved)}"
+        if info is not None and info.get("note"):
+            return f"{head}; {info['note']}"
+        if info is not None and info.get("suggested_retry"):
+            return f"{head}; retry with: {info['suggested_retry']}"
         sug = views.vram_arg(views.vram_round_up(max(reserved, peak or 0) * 1.25))
-        return (
-            f"job {job.id} OOM{after}{tail}; reserved {format_mib(reserved)}; "
-            f"retry with: gpuq retry {job.id} --vram {sug}"
-        )
+        return f"{head}; retry with: gpuq retry {job.id} --vram {sug}"
     reason = f" ({job.failure_reason})" if job.failure_reason else ""
     return f"job {job.id} FAILED{after}{reason}{tail}"
 
