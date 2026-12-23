@@ -319,6 +319,67 @@ def test_oom_retry_skipped_when_reservation_cannot_fit(env):
     assert "oom_retry_skipped" in [e["type"] for e in env.db.events(a)]
 
 
+TORCH_OOM = (
+    "torch.OutOfMemoryError: CUDA out of memory. Tried to allocate {tried}. GPU 0 has a total "
+    "capacity of 31.37 GiB of which 27.86 GiB is free. Including non-PyTorch memory, this "
+    "process has {held} memory in use. Of the allocated memory 3.00 GiB is allocated by PyTorch"
+)
+
+
+def test_oom_needing_more_than_any_gpu_is_not_retried(env):
+    # Seen live: a 40G allocation on a 32G GPU was auto-retried with 1.25x and the hint said
+    # "gpuq retry --vram 7G". The message gives a lower bound; use it.
+    a = env.submit(vram_mib=4 * GIB)["job_id"]
+    finish(env, a, 1, ["Traceback ...", TORCH_OOM.format(tried="400.00 GiB", held="3.48 GiB")])
+    env.tick()
+    assert env.state(a) == "OOM" and env.job(a).retry_count == 0
+    assert "oom_retry_skipped" in [e["type"] for e in env.db.events(a)]
+    oom = env.call("show", job_id=a)["oom"]
+    assert oom["needed_mib"] == int(-(-(403.48 * 1024) // 1))
+    assert oom["suggested_retry"] is None
+    assert "more than any GPU it may use" in oom["note"]
+
+
+def test_oom_retry_reserves_at_least_what_the_message_needs(env):
+    a = env.submit(vram_mib=10 * GIB)["job_id"]  # reserved 11G; x1.25 = 13.75G
+    finish(env, a, 1, [TORCH_OOM.format(tried="20.00 GiB", held="9.00 GiB")])
+    env.tick()
+    j = env.job(a)
+    assert j.retry_count == 1
+    assert j.reserved_mib_per_gpu == int(-(-(29 * GIB * (1 + j.margin)) // 1))
+
+
+def test_oom_needed_mib_parser():
+    from gpuq.recovery.oom import needed_mib
+
+    assert needed_mib([TORCH_OOM.format(tried="512.00 MiB", held="1.50 GiB")]) == 2048
+    assert needed_mib(["CUDA out of memory. Tried to allocate 2.00 GiB"]) == 2048
+    assert needed_mib(["CUBLAS_STATUS_ALLOC_FAILED"]) is None
+
+
+def test_finished_at_is_the_exit_records_time(env):
+    # A job that ended while its host was unreachable is noticed later; its duration must
+    # come from the exit record, not from when gpuq saw it (seen live: 3m job shown as 4m).
+    from gpuq.contracts.models import ExecStatus
+
+    a = env.submit(vram_mib=4 * GIB)["job_id"]
+    env.tick()
+    started = env.job(a).started_at
+    env.clock.advance(180)
+    ended = env.clock()
+    env.clock.advance(60)  # noticed a minute later
+    env.ex_local.runs[a].status = ExecStatus("exited", exit_code=0, finished_at=ended)
+    env.tick()
+    j = env.job(a)
+    assert j.state == JobState.COMPLETED and j.finished_at == ended
+    # clamped against clock skew
+    b = env.submit(vram_mib=4 * GIB)["job_id"]
+    env.tick()
+    env.ex_local.runs[b].status = ExecStatus("exited", exit_code=0, finished_at=started - 999)
+    env.tick()
+    assert env.job(b).finished_at == env.job(b).started_at
+
+
 def test_non_oom_failure_is_failed_with_stderr_tail(env):
     a = env.submit()["job_id"]
     finish(env, a, 3, ["ValueError: boom"])

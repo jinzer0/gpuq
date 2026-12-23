@@ -212,3 +212,32 @@ def test_run_fetches_logs_when_follow_gave_nothing(cli, daemon):
     daemon.on("wait", {"results": [res(1005, "COMPLETED")], "timed_out": False})
     r = cli("run", "--vram", "4G", "--", "python", "x.py")
     assert r.out.splitlines() == ["late output"]
+
+
+def test_wait_reconnects_when_the_daemon_restarts(cli, daemon):
+    # The daemon is restarted mid-wait (upgrade, SIGTERM): the stream is cut without a final
+    # message. Jobs keep running, so `gpuq wait` waits again instead of exiting 5.
+    def handler(args):
+        if len(daemon.calls("wait")) == 1:
+            yield {"job_id": 1001, "state": "RUNNING"}
+            raise OSError("daemon stopping")  # FakeDaemon closes the connection
+        return {"results": [res(1001, "COMPLETED")], "timed_out": False}
+
+    daemon.on("wait", handler)
+    r = cli("wait", "1001", "--timeout", "30m")
+    assert r.code == 0, r.text
+    assert r.out.splitlines()[0] == "job 1001 COMPLETED in 5s"
+    assert "reconnecting" in r.err
+    first, second = daemon.calls("wait")
+    assert first["timeout_s"] == 1800.0 and 1790 < second["timeout_s"] <= 1800.0
+
+
+def test_wait_gives_up_after_repeated_connection_loss(cli, daemon):
+    def handler(args):
+        raise OSError("daemon stopping")
+        yield  # pragma: no cover - makes this a generator
+
+    daemon.on("wait", handler)
+    r = cli("wait", "1001")
+    assert r.code == 5
+    assert len(daemon.calls("wait")) == cli_mod.WAIT_RECONNECTS + 1

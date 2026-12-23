@@ -64,11 +64,15 @@ class IpcServer:
     async def stop(self) -> None:
         if self._server is not None:
             self._server.close()
-            await self._server.wait_closed()
+        # Cancel open connections (e.g. a long `gpuq wait`) *before* wait_closed(): since
+        # Python 3.12 it waits for every connection, so a waiting client would block shutdown.
         for t in list(self._tasks):
             t.cancel()
         if self._tasks:
             await asyncio.gather(*self._tasks, return_exceptions=True)
+        if self._server is not None:
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(self._server.wait_closed(), 5.0)
         with contextlib.suppress(FileNotFoundError):
             os.unlink(self.socket_path)
         self._pool.shutdown(wait=False, cancel_futures=True)

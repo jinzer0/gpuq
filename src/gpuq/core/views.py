@@ -33,6 +33,7 @@ from gpuq.contracts.models import (
     Job,
     JobState,
     Reservation,
+    compute_reserved_mib,
 )
 from gpuq.contracts.secrets import mask_env
 from gpuq.contracts.units import format_duration, format_mib, iso_utc
@@ -214,14 +215,24 @@ def oom_info(mgr: JobManager, job: Job, extra: dict[str, Any]) -> OomInfo | None
     policy = job.spec.retry
     retries_left = max(0, policy.max_oom_retries - job.retry_count) if policy.oom_retry else 0
     observed = lo.get("observed_peak_mib")
+    needed = lo.get("needed_mib")
     reserved = lo.get("reserved_mib", 0)
-    suggested = None
+    suggested = note = None
     if job.state == JobState.OOM:
-        bump = vram_arg(vram_round_up(max(reserved, observed or 0) * 1.25))
-        suggested = f"gpuq retry {job.id} --vram {bump}"
+        bump_mib = vram_round_up(max(reserved, observed or 0, needed or 0) * 1.25)
+        if needed and not mgr.can_ever_fit(job, compute_reserved_mib(needed, job.margin)):
+            note = (
+                f"it needs at least {format_mib(needed)} per GPU (from the error message), "
+                "more than any GPU it may use: a larger --vram cannot help; "
+                "the job must use less memory"
+            )
+        else:
+            suggested = f"gpuq retry {job.id} --vram {vram_arg(bump_mib)}"
     return OomInfo(
         detected=True,
         observed_peak_mib=observed,
+        needed_mib=needed,
+        note=note,
         reserved_mib=reserved,
         auto_retried=job.retry_count > 0,
         retries_left=retries_left,

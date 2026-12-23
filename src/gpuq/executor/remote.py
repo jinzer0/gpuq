@@ -250,6 +250,9 @@ class RemoteExecutor:
             exit_code=d.get("exit_code"),
             signal=d.get("signal"),
             reason=d.get("reason"),
+            finished_at=d.get("finished_at")
+            if isinstance(d.get("finished_at"), int | float)
+            else None,
         )
 
     # ------------------------------------------------------------------ cancel

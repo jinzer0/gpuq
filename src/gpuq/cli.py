@@ -546,23 +546,43 @@ def run_cmd(
 
 # =========================================================================== wait
 
+WAIT_RECONNECTS = 3  # consecutive lost connections tolerated by `gpuq wait` (daemon restart)
+
 
 def _do_wait(
     state: State, ids: list[int], *, any_: bool, timeout_s: float | None, progress: bool
 ) -> dict[str, Any]:
-    args: dict[str, Any] = {"job_ids": ids, "any": any_, "timeout_s": timeout_s}
-    stream = state.client().stream(
-        "wait", args, timeout_s=None if timeout_s is None else timeout_s + 30.0
-    )
-    for ev in stream:
-        if not progress:
-            continue
-        if state.json:
-            o.emit_ndjson({"event": "state", **ev})
-        else:
-            o.err(f"job {ev.get('job_id')}: {ev.get('state')}")
-            o.flush()
-    return stream.data or {"results": [], "timed_out": False}
+    deadline = None if timeout_s is None else time.monotonic() + timeout_s
+    reconnects = 0
+    left = timeout_s
+    while True:
+        args: dict[str, Any] = {"job_ids": ids, "any": any_, "timeout_s": left}
+        # Opening the stream auto-starts the daemon; a failure here is final.
+        stream = state.client().stream(
+            "wait", args, timeout_s=None if left is None else left + 30.0
+        )
+        try:
+            for ev in stream:
+                reconnects = 0
+                if not progress:
+                    continue
+                if state.json:
+                    o.emit_ndjson({"event": "state", **ev})
+                else:
+                    o.err(f"job {ev.get('job_id')}: {ev.get('state')}")
+                    o.flush()
+            return stream.data or {"results": [], "timed_out": False}
+        except GpuqError as e:
+            # The daemon went away mid-wait (restart/upgrade): jobs keep running, so wait
+            # again instead of failing the caller (an agent would read this as a lost job).
+            if e.code != ErrorCode.DAEMON_UNAVAILABLE or reconnects >= WAIT_RECONNECTS:
+                raise
+            reconnects += 1
+            if not state.json:
+                o.err("daemon connection lost; reconnecting (jobs keep running)")
+                o.flush()
+            time.sleep(1.0)
+            left = None if deadline is None else max(0.0, deadline - time.monotonic())
 
 
 def _wait_exit(res: dict[str, Any], *, any_: bool) -> int:

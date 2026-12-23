@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Iterable
 
@@ -33,3 +34,23 @@ def is_oom(lines: Iterable[str], patterns: Iterable[str]) -> bool:
 def oom_excerpt(lines: Iterable[str], patterns: Iterable[str]) -> list[str]:
     """The last few matching lines (the failure is usually at the end)."""
     return find_oom_lines(lines, patterns)[-_MAX_EXCERPT:]
+
+
+_MIB = {"KiB": 1 / 1024, "MiB": 1.0, "GiB": 1024.0, "TiB": 1024.0 * 1024}
+_TRIED = re.compile(r"Tried to allocate ([\d.]+) (KiB|MiB|GiB|TiB)")
+_IN_USE = re.compile(r"this process has ([\d.]+) (KiB|MiB|GiB|TiB) memory in use")
+
+
+def needed_mib(lines: Iterable[str]) -> int | None:
+    """Lower bound of the job's need from PyTorch's OOM message: memory the process already
+    held plus the allocation that failed. None if no such message (other frameworks)."""
+    for line in reversed(list(lines)):
+        tried = _TRIED.search(line)
+        if tried is None:
+            continue
+        total = float(tried[1]) * _MIB[tried[2]]
+        used = _IN_USE.search(line)
+        if used is not None:
+            total += float(used[1]) * _MIB[used[2]]
+        return math.ceil(total)
+    return None

@@ -9,6 +9,7 @@ Data shapes follow ``gpuq.contracts.ipc``; list commands are assumed to return
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from typing import Any
 
@@ -209,13 +210,17 @@ def render_show(j: dict[str, Any], *, full: bool) -> list[str]:
     )
     oom = j.get("oom") or {}
     if oom.get("detected"):
+        needed = oom.get("needed_mib")
         lines.append(
             f"oom: observed peak {format_mib(oom.get('observed_peak_mib'))} (lower bound), "
-            f"reserved {format_mib(oom.get('reserved_mib'))}, auto-retried: "
+            + (f"needs >= {format_mib(needed)} (from the error), " if needed else "")
+            + f"reserved {format_mib(oom.get('reserved_mib'))}, auto-retried: "
             f"{'yes' if oom.get('auto_retried') else 'no'}, retries left: {oom.get('retries_left', 0)}"
         )
         for ln in oom.get("excerpt") or []:
             lines.append(f"  | {truncate(ln, 200)}")
+        if oom.get("note"):
+            lines.append(f"note: {oom['note']}")
         if oom.get("suggested_retry"):
             lines.append(f"next: {oom['suggested_retry']}   (only if the peak justifies it)")
     if j.get("stderr_tail"):
@@ -269,7 +274,11 @@ def render_show(j: dict[str, Any], *, full: bool) -> list[str]:
 def render_explain(d: dict[str, Any]) -> list[str]:
     jid, st = d.get("job_id"), d.get("state", "?")
     wait = f" {format_duration(d['waiting_s'])}" if d.get("waiting_s") is not None else ""
-    lines = [f"job {jid} {st}{wait}: {d.get('summary', '')}".rstrip(": ")]
+    summary = d.get("summary", "")
+    if summary.startswith(f"job {jid} "):  # the daemon already writes a full headline
+        lines = [summary]
+    else:
+        lines = [f"job {jid} {st}{wait}: {summary}".rstrip(": ")]
     gpus = d.get("gpus") or []
     if gpus:
         w = max(len(g["gpu"]) for g in gpus)
@@ -295,8 +304,11 @@ def render_logs(d: dict[str, Any], *, tail: int | None) -> list[str]:
         out.append(
             f"... {cut:,} earlier lines not shown (gpuq logs {jid} --tail {n}{' --stderr' if stream == 'stderr' else ''})"
         )
-    if d.get("note"):
-        out.append(f"... {d['note']}")
+    note = d.get("note") or ""
+    if cut:  # the remote agent also repeats the omitted count in its note
+        note = re.sub(r"^\.\.\. [\d,]+ earlier lines omitted(; )?", "", note)
+    if note:
+        out.append(f"... {note}")
     if not lines_in:
         out.append(f"no {stream} output for job {jid}")
     out += lines_in

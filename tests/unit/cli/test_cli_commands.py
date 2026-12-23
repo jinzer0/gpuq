@@ -367,6 +367,20 @@ def test_logs(cli, daemon):
     assert daemon.calls("logs")[1]["tail"] == 50  # default
 
 
+def test_logs_from_remote_agent_does_not_repeat_the_omitted_count(cli, daemon):
+    # the remote agent also writes "... N earlier lines omitted" into its note (seen live)
+    daemon.on("logs", {"job_id": 10, "stream": "stdout", "lines": ["tick 17", "done"],
+                       "truncated_lines": 16, "file_truncated": False,
+                       "note": "... 16 earlier lines omitted"})  # fmt: skip
+    assert cli("logs", "10", "-n", "2").out.splitlines() == [
+        "... 16 earlier lines not shown (gpuq logs 10 --tail 18)", "tick 17", "done",
+    ]  # fmt: skip
+    daemon.on("logs", {"job_id": 10, "stream": "stdout", "lines": ["x"], "truncated_lines": 3,
+                       "file_truncated": False,
+                       "note": "... 3 earlier lines omitted; searched only the last 64 MiB"})  # fmt: skip
+    assert cli("logs", "10", "-n", "1").out.splitlines()[1] == "... searched only the last 64 MiB"
+
+
 def test_logs_follow(cli, daemon):
     def follow(_a):
         yield {"lines": ["one", "two"]}
@@ -423,6 +437,13 @@ def test_retry_urgent_explain(cli, daemon):
     assert "local:1    effective free 23.4G   (short by 42.6G)" in r.out
     assert "rtx5090:0  not enabled for project 'protein'" in r.out
     assert r.out.splitlines()[-1].startswith("will start automatically")
+    # the real daemon sends a full headline; it must not be prefixed twice (seen live)
+    daemon.on("explain", {"job_id": 8, "state": "PENDING", "waiting_s": 445.0,
+                          "summary": "job 8 PENDING 7m25s: needs 19.8G reserved on 1 GPU",
+                          "gpus": [], "notes": []})  # fmt: skip
+    assert cli("explain", "8").out.splitlines()[0] == (
+        "job 8 PENDING 7m25s: needs 19.8G reserved on 1 GPU"
+    )
 
 
 # --------------------------------------------------------------------------- doctor / daemon

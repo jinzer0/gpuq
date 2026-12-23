@@ -356,6 +356,37 @@ def test_daemon_stop_command_shuts_down_and_jobs_keep_running(fast_config):
         t2.join(15)
 
 
+def test_stop_is_not_blocked_by_a_client_in_wait(fast_config):
+    # Found in a real run: a `gpuq wait` client kept the daemon alive after SIGTERM (asyncio's
+    # wait_closed() waits for open connections) until systemd SIGKILLed it 90s later.
+    comps = make_components()
+    d = daemon_mod.Daemon(fast_config, comps)
+    thread = d.start_in_thread()
+    path = str(fast_config.path(fast_config.storage.socket))
+    while rpc(path, "daemon_status")["recovering"]:
+        time.sleep(0.05)
+    jid = rpc(path, "submit", submit_args())["job_id"]
+    out: dict = {}
+
+    def waiter():
+        try:
+            out["res"] = raw_request(path, "wait", {"job_ids": [jid], "timeout_s": 120}, 30)
+        except OSError as e:
+            out["res"] = e
+
+    w = threading.Thread(target=waiter, daemon=True)
+    w.start()
+    time.sleep(0.5)  # the wait stream is open
+    t0 = time.monotonic()
+    d.request_stop()
+    thread.join(10)
+    assert not thread.is_alive(), "daemon did not stop while a client was in `wait`"
+    assert time.monotonic() - t0 < 5
+    w.join(10)
+    assert not w.is_alive()  # the client is released (connection closed), not left hanging
+    assert comps.executors["local"].runs[jid].status.state == "running"  # job untouched
+
+
 def test_stop_helper_stops_in_process_daemon(running, fast_config):
     d, path, _ = running
     assert daemon_mod.stop(fast_config, 10.0) is True

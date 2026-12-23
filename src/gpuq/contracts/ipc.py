@@ -229,11 +229,13 @@ class JobSummary(TypedDict, total=False):
 class OomInfo(TypedDict, total=False):
     detected: bool
     observed_peak_mib: int | None  # lower bound of true need
+    needed_mib: int | None  # lower bound from the OOM message (held + failed allocation)
     reserved_mib: int
     auto_retried: bool
     retries_left: int
     excerpt: list[str]  # matching stderr lines
     suggested_retry: str | None  # e.g. "gpuq retry 7 --vram 56G"
+    note: str | None  # e.g. the need exceeds every GPU the job may use
 
 
 class PeakVsDeclared(TypedDict, total=False):

@@ -157,7 +157,7 @@ class LocalExecutor:
         except _KNOWN_ERRORS as e:
             return ExecStatus("unknown", reason=f"unreadable job files: {type(e).__name__}")
         if rec is not None:
-            return ExecStatus("exited", rec.exit_code, rec.signal, rec.error)
+            return ExecStatus("exited", rec.exit_code, rec.signal, rec.error, rec.finished_at)
         if meta is None:
             return ExecStatus("unknown", reason="no meta.json yet (launch in progress or failed)")
         try:
@@ -177,7 +177,7 @@ class LocalExecutor:
         except _KNOWN_ERRORS:
             rec = None
         if rec is not None:
-            return ExecStatus("exited", rec.exit_code, rec.signal, rec.error)
+            return ExecStatus("exited", rec.exit_code, rec.signal, rec.error, rec.finished_at)
         if process.find_job_processes(job_id, meta.pid_start_time, sid=meta.pid):
             return ExecStatus("running", reason="shim died; job processes still alive")
         return ExecStatus("gone", reason="shim died; exit code lost")

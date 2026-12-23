@@ -330,6 +330,7 @@ class ExecStatus:
     exit_code: int | None = None
     signal: int | None = None
     reason: str | None = None
+    finished_at: float | None = None  # exited: when the job ended (host clock; may be skewed)
 
 
 @dataclass(frozen=True)

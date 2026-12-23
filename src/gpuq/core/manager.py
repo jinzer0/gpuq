@@ -80,6 +80,15 @@ def job_host(job: Job) -> str | None:
     return job.assigned[0].host if job.assigned else None
 
 
+def _end_time(status: ExecStatus, job: Job, now: float) -> float:
+    """When the job really ended: the exit record's time (a job that ended while its host was
+    unreachable is noticed later), clamped to [started_at, now] against clock skew."""
+    end = status.finished_at
+    if end is None:
+        return now
+    return max(job.started_at or end, min(end, now))
+
+
 class JobManager:
     def __init__(
         self,
@@ -568,7 +577,7 @@ class JobManager:
         peak = max([job.observed_peak_mib or 0, *(r.peak_mib for r in reservs)]) or None
         code, sig = status.exit_code, status.signal
         fields: dict[str, Any] = {
-            "finished_at": now,
+            "finished_at": _end_time(status, job, now),
             "exit_code": code,
             "observed_peak_vram_mib": peak,
             "state_uncertain": False,
@@ -576,6 +585,7 @@ class JobManager:
         }
         excerpt: list[str] = []
         tail_lines: list[str] = []
+        needed: int | None = None
         if code == 0:
             new_state = JobState.COMPLETED
             message = "exit code 0"
@@ -586,6 +596,7 @@ class JobManager:
         else:
             tail_lines = self.read_stderr_tail(job)
             excerpt = oom.oom_excerpt(tail_lines, self.config.memory.oom_patterns)
+            needed = oom.needed_mib(tail_lines) if excerpt else None
             if excerpt:
                 new_state = JobState.OOM
                 message = "out of memory detected in stderr"
@@ -610,6 +621,7 @@ class JobManager:
                 "at": now,
                 "observed_peak_mib": peak,
                 "reserved_mib": job.reserved_mib_per_gpu,
+                "needed_mib": needed,
                 "excerpt": excerpt,
             }
             fields["last_oom"] = oom_record
@@ -621,19 +633,24 @@ class JobManager:
             if new_state == JobState.COMPLETED:
                 profiler.record_success(self.db, job, model, peak, now)
             elif new_state == JobState.OOM:
-                profiler.record_oom(self.db, job, model, peak, now)
-                updated = self._maybe_auto_retry(updated, now) or updated
+                oom_peak = max(peak or 0, needed or 0) or None
+                profiler.record_oom(self.db, job, model, oom_peak, now)
+                updated = self._maybe_auto_retry(updated, now, needed) or updated
         self._forget_vram(job.id)
         self.notify()
         self.wake()
         return updated
 
-    def _maybe_auto_retry(self, job: Job, now: float) -> Job | None:
-        """OOM -> PENDING with reservation x multiplier, if the policy allows and it can fit."""
+    def _maybe_auto_retry(self, job: Job, now: float, needed: int | None = None) -> Job | None:
+        """OOM -> PENDING with reservation x multiplier, if the policy allows and it can fit.
+        ``needed`` (from the OOM message) is a lower bound: the retry reserves at least that
+        plus the job's margin, and is skipped if even that fits no allowed GPU."""
         policy = job.spec.retry
         if not policy.oom_retry or job.retry_count >= policy.max_oom_retries:
             return None
         new_reserved = int(math.ceil(job.reserved_mib_per_gpu * policy.multiplier))
+        if needed:
+            new_reserved = max(new_reserved, compute_reserved_mib(needed, job.margin))
         if not self.can_ever_fit(job, new_reserved):
             self.db.add_event(
                 job.id,
