@@ -622,6 +622,10 @@ class JobManager:
                 "observed_peak_mib": peak,
                 "reserved_mib": job.reserved_mib_per_gpu,
                 "needed_mib": needed,
+                # decided now, while GPU capacities are known (not right after a restart)
+                "fits_nowhere": bool(
+                    needed and not self.can_ever_fit(job, compute_reserved_mib(needed, job.margin))
+                ),
                 "excerpt": excerpt,
             }
             fields["last_oom"] = oom_record

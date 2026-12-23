@@ -220,7 +220,9 @@ def oom_info(mgr: JobManager, job: Job, extra: dict[str, Any]) -> OomInfo | None
     suggested = note = None
     if job.state == JobState.OOM:
         bump_mib = vram_round_up(max(reserved, observed or 0, needed or 0) * 1.25)
-        if needed and not mgr.can_ever_fit(job, compute_reserved_mib(needed, job.margin)):
+        if lo.get("fits_nowhere") or (
+            needed and not mgr.can_ever_fit(job, compute_reserved_mib(needed, job.margin))
+        ):
             note = (
                 f"it needs at least {format_mib(needed)} per GPU (from the error message), "
                 "more than any GPU it may use: a larger --vram cannot help; "

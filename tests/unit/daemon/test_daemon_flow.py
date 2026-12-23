@@ -340,6 +340,9 @@ def test_oom_needing_more_than_any_gpu_is_not_retried(env):
     assert "more than any GPU it may use" in oom["note"]
     summary = env.call("wait", job_ids=[a], timeout_s=0)[1]["results"][0]["summary"]
     assert "more than any GPU it may use" in summary and "retry with" not in summary
+    env.mgr.snapshots.clear()  # just restarted: capacities not polled yet (seen live)
+    env.mgr.known_total.clear()
+    assert env.call("show", job_id=a)["oom"]["suggested_retry"] is None
 
 
 def test_oom_retry_reserves_at_least_what_the_message_needs(env):
