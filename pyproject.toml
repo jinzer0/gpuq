@@ -1,11 +1,25 @@
 [project]
-name = "gpuq"
+name = "gpuq-schedule"  # PyPI name ("gpuq" is taken); the command and package are `gpuq`
 version = "0.1.0"
 description = "VRAM-based multi-project GPU job queue for AI coding agents"
 requires-python = ">=3.11"
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
+authors = [{ name = "Kim Jin-Yeong" }]
+keywords = ["gpu", "scheduler", "job-queue", "vram", "nvidia", "cuda", "ai-agents"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Science/Research",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Topic :: System :: Distributed Computing",
+]
 dependencies = [
     "typer>=0.12",
     "rich>=13",
@@ -13,6 +27,11 @@ dependencies = [
     "ortools>=9.10",
     "pyyaml>=6",
 ]
+
+[project.urls]
+Homepage = "https://github.com/jinzer0/gpuq"
+Repository = "https://github.com/jinzer0/gpuq"
+Issues = "https://github.com/jinzer0/gpuq/issues"
 
 [project.scripts]
 gpuq = "gpuq.cli:main"

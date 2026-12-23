@@ -22,15 +22,19 @@ gpuq CLI ──Unix socket──▶ daemon ──▶ scheduler (CP-SAT knapsack,
 ## Install
 
 ```bash
-cd ~/gpuq && uv sync                      # Python >= 3.11
-uv run gpuq doctor                        # checks config, daemon, GPUs, agent blocks
-# optional: put `gpuq` on PATH, e.g. alias gpuq='uv run --project ~/gpuq gpuq'
+uv tool install gpuq-schedule             # or: pipx install gpuq-schedule / pip install gpuq-schedule
+# not on PyPI yet? uv tool install git+https://github.com/jinzer0/gpuq
+gpuq doctor                               # checks config, daemon, GPUs, agent blocks
 
-# remote host (copies gpuq_agent.py, jobdir.py, shim.py to ~/.local/share/gpuq/agent/)
-scripts/install_remote_agent.sh rtx5090
+# each SSH host: copies the stdlib-only agent to ~/.local/share/gpuq/agent/ (needs python3 there)
+gpuq remote-install rtx5090
 ```
 
-There is no systemd unit to install. The daemon starts automatically on the first command that needs it (`submit`, `run`, `wait` …), or manually with `gpuq daemon start`. On Linux with a systemd user manager it is started as a transient user service (`systemd-run --user`, nothing installed), so it keeps running after the terminal or agent session that started it ends (session managers kill their whole process tree, which `setsid` does not escape); without one it falls back to a plain detached process and `gpuq doctor` warns. `GPUQ_SYSTEMD=0` disables this. Keep `loginctl enable-linger` on so it also survives logout. For start at boot, add a user crontab entry: `@reboot cd ~/gpuq && uv run gpuq daemon start`.
+The PyPI package is `gpuq-schedule`; the command is `gpuq`. Linux with NVIDIA drivers and Python >= 3.11 (uv fetches one if needed). Prefer `uv tool`/`pipx`: an unrelated PyPI package also named `gpuq` uses the same module name. Upgrade with `uv tool upgrade gpuq-schedule`, then `gpuq daemon stop` (jobs keep running) and re-run `gpuq remote-install` for each SSH host.
+
+Development: `git clone https://github.com/jinzer0/gpuq && cd gpuq && uv sync && uv run pytest`.
+
+There is no systemd unit to install. The daemon starts automatically on the first command that needs it (`submit`, `run`, `wait` …), or manually with `gpuq daemon start`. On Linux with a systemd user manager it is started as a transient user service (`systemd-run --user`, nothing installed), so it keeps running after the terminal or agent session that started it ends (session managers kill their whole process tree, which `setsid` does not escape); without one it falls back to a plain detached process and `gpuq doctor` warns. `GPUQ_SYSTEMD=0` disables this. Keep `loginctl enable-linger` on so it also survives logout. For start at boot, add a user crontab entry: `@reboot $HOME/.local/bin/gpuq daemon start`.
 
 ## Configure
 
@@ -82,7 +86,7 @@ Run `gpuq agent-setup` in each research project. It inserts a short marked block
 | `error[DAEMON_UNAVAILABLE]` | `gpuq daemon start`; see `~/.local/share/gpuq/daemon.log`. |
 | Job stays PENDING | `gpuq explain ID` shows the per-GPU shortfall, drain state and dependency status. |
 | GPU shows `UNAVAILABLE` | NVML query failed or a pinned UUID changed: nothing new is placed there. Check `gpuq doctor`. |
-| rtx5090 `UNAVAILABLE` | SSH or agent problem; remote jobs keep running and keep their reservations. Re-run `scripts/install_remote_agent.sh rtx5090` after upgrading gpuq. |
+| rtx5090 `UNAVAILABLE` | SSH or agent problem; remote jobs keep running and keep their reservations. Re-run `gpuq remote-install rtx5090` after upgrading gpuq. |
 | Job flagged `state_uncertain` / `host_unreachable` | Its state could not be verified. The reservation is held until evidence arrives; nothing is killed. |
 | OOM | The job is retried once automatically with ×1.25 reservation (unless `--no-retry`). Then `gpuq show ID` shows the observed peak and a suggested `gpuq retry ID --vram X`. |
 | Jobs and daemon after a reboot | Jobs died with the machine. The daemon detects the new boot id, marks them FAILED and releases their reservations. |

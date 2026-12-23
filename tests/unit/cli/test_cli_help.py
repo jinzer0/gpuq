@@ -42,7 +42,7 @@ RULES   don't pick GPU indices - don't poll - don't shrink batch/model/precision
 
 COMMANDS
   agent-setup cancel daemon doctor explain help history jobs logs profiles
-  queue retry run show status submit urgent wait
+  queue remote-install retry run show status submit urgent wait
 
 MORE    gpuq help <command> | gpuq help --json | gpuq help agents
 """

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Install the gpuq agent on a remote host (PLAN §12.3).
+# Install the gpuq agent on a remote host (PLAN §12.3). Same as `gpuq remote-install <host>`,
+# which also works for pip/uv-tool installs; this script is for source checkouts.
 #
 #   scripts/install_remote_agent.sh <ssh-host>
 #

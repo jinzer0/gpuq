@@ -455,7 +455,7 @@ def cmd_launch(a):
     except OSError as e:
         abort("LAUNCH_FAILED", f"cannot write spec.json: {e}", "check disk space", True)
     if not os.path.isfile(a.shim):
-        abort("SHIM_MISSING", f"shim not found: {a.shim}", "run install_remote_agent.sh", True)
+        abort("SHIM_MISSING", f"shim not found: {a.shim}", "run: gpuq remote-install <host>", True)
 
     with tempfile.TemporaryFile() as errf:
         try:

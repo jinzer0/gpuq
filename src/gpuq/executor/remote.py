@@ -360,5 +360,5 @@ class RemoteExecutor:
             raise GpuqError(
                 ErrorCode.HOST_UNREACHABLE,
                 f"agent on {self.host} not usable: {e}",
-                "run scripts/install_remote_agent.sh <ssh-host>",
+                "run: gpuq remote-install <host>",
             ) from e

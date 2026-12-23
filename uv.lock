@@ -50,7 +50,7 @@ wheels = [
 ]
 
 [[package]]
-name = "gpuq"
+name = "gpuq-schedule"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [

@@ -230,6 +230,15 @@ COMMAND_DOCS: dict[str, dict[str, Any]] = {
             "run it from inside the project (git root); it edits CLAUDE.md/AGENTS.md there"
         ],
     },
+    "remote-install": {
+        "examples": [
+            "gpuq remote-install rtx5090          # host name from the config",
+            "gpuq remote-install user@server --dir .local/share/gpuq/agent",
+        ],
+        "common_mistakes": [
+            "re-run it after upgrading gpuq: the agent must match the local version",
+        ],
+    },
     "help": {
         "examples": ["gpuq help", "gpuq help submit", "gpuq help agents", "gpuq help --json"],
     },

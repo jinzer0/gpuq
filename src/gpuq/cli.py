@@ -10,6 +10,7 @@ Design notes
   carries JSON only (see ``gpuq.ui.output`` for the conventions).
 """
 
+import json
 import os
 import re
 import subprocess
@@ -1138,6 +1139,48 @@ def daemon_status(ctx: typer.Context, json_: JsonOpt = False) -> None:
             o.err(f"hint: {e.hint}")
         raise ExitWith(ExitCode.UNAVAILABLE) from None
     _emit(state, {"running": True, **data}, t.render_daemon_info(data))
+
+
+# =========================================================================== remote-install
+
+
+@app.command("remote-install")
+def remote_install(
+    ctx: typer.Context,
+    host: Annotated[str, typer.Argument(help="ssh host name from the config, or any ssh target")],
+    remote_dir: Annotated[
+        str | None,
+        typer.Option("--dir", help="install dir relative to the remote $HOME"),
+    ] = None,
+    json_: JsonOpt = False,
+) -> None:
+    """Install or upgrade the gpuq agent on an SSH host (needs python3 there, nothing else)."""
+    from gpuq import remote_install as ri
+
+    state = _state(ctx)
+    target, rdir = host, remote_dir
+    try:
+        h = state.config().hosts.get(host)
+    except GpuqError:
+        h = None
+    if h is not None and h.type == "ssh":
+        target = h.hostname or host
+        rdir = rdir or ri.remote_dir_from_agent_path(h.agent_path)
+    rdir = rdir or ri.DEFAULT_REMOTE_DIR
+    try:
+        version = ri.install(target, rdir, log=(lambda m: None) if state.json else o.out)
+    except RuntimeError as e:
+        raise GpuqError(
+            ErrorCode.HOST_UNREACHABLE,
+            str(e),
+            hint=f"check: ssh -o BatchMode=yes {target} true",
+        ) from None
+    try:
+        agent_version = json.loads(version).get("agent_version", version)
+    except (ValueError, AttributeError):
+        agent_version = version
+    data = {"host": host, "target": target, "dir": rdir, "agent_version": agent_version}
+    _emit(state, data, [f"installed on {target}:~/{rdir} (agent {agent_version})"])
 
 
 # =========================================================================== agent-setup
