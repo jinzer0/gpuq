@@ -1,104 +1,162 @@
 # gpuq
 
-A lightweight, VRAM-based GPU job queue shared by several research projects. Its primary users are **AI coding agents**: they submit experiments to `gpuq` instead of picking GPUs themselves, and gpuq packs jobs onto GPUs by available VRAM.
+[![CI](https://github.com/jinzer0/gpuq/actions/workflows/ci.yml/badge.svg)](https://github.com/jinzer0/gpuq/actions/workflows/ci.yml)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-- Spec: [`docs/PLAN-1.md`](docs/PLAN-1.md) · implementation split and Phase 0 notes: [`docs/IMPL-PLAN.md`](docs/IMPL-PLAN.md) · component contracts: [`docs/contracts.md`](docs/contracts.md)
-- gpuq uses only the GPUs listed in its config (by nvidia-smi index; a UUID pin is optional). The example config ([`configs/example.yaml`](configs/example.yaml)) shows the setup it was built for: two local B200s (GPU 1 and 2 of 8) and one RTX 5090 on an SSH host `rtx5090`.
+**A VRAM-based GPU job queue for AI coding agents on shared GPU servers.**
+
+You have a few GPUs on a lab server and several research projects, each driven by a coding agent (Claude Code, Codex, ...). Every agent wants "a free GPU", and they collide: two jobs on the same card, an OOM, an idle GPU nobody noticed. With gpuq, agents never pick GPUs. They submit a command with its peak VRAM, and gpuq packs jobs onto your GPUs by free memory, several per GPU when they fit.
+
+```console
+$ gpuq submit --vram 40G -- python train.py --lr 1e-4
+job 12 submitted: STARTING on local:1
+project: protein-research
+vram: reserved 44.0G per GPU x1, declared/estimated peak 40.0G
+next: gpuq wait 12   (output: gpuq logs 12 --tail 50)
+$ gpuq wait 12          # agents run this in the background; exit 0 ok, 1 failed, 2 timeout
+```
+
+- **Packs by VRAM, not by GPU.** Small jobs share a GPU; a large job waiting at the head of the queue does not block small ones (backfill). A job waiting 6h gets GPUs drained for it.
+- **Built for agents.** `gpuq` alone prints a quickstart with the live GPU state. Every command has `--json`, errors carry a code and a `hint:`, and exit codes are stable. `gpuq agent-setup` adds a short pointer block to `CLAUDE.md` / `AGENTS.md`.
+- **Safe on a shared machine.** It only ever uses the GPU indices you list. It never kills other users' processes, never preempts or moves a running job, and never changes your batch size, model or precision. Memory used by anyone else is subtracted from what it places.
+- **Local and SSH hosts.** A GPU on another machine is driven through a small stdlib-only agent over SSH; nothing else is installed there.
+- **Jobs outlive the daemon.** Each job runs under its own detached shim that records the exit code; restarting or upgrading gpuq never stops an experiment.
+- **No root, no unit files.** Per-user install. The daemon starts on demand.
+
+Requirements: Linux, NVIDIA driver, Python >= 3.11 (uv can provide it). Each user runs their own gpuq for the GPUs assigned to them.
+
+## Quick start
+
+**1. Install**
+
+```bash
+uv tool install git+https://github.com/jinzer0/gpuq     # or: pipx install git+https://github.com/jinzer0/gpuq
+```
+
+This installs the `gpuq` command. (A PyPI release as `gpuq-schedule` is planned. Prefer `uv tool`/`pipx` over plain `pip`: an unrelated PyPI package named `gpuq` uses the same module name.)
+
+**2. List your GPUs** in `~/.config/gpuq/config.yaml`. gpuq has no built-in GPUs and uses only the indices listed here (the `nvidia-smi` index):
+
+```yaml
+hosts:
+  local:
+    type: local
+    safety_buffer_mib: 2048          # kept free on every GPU of this host
+    gpus:
+      - {physical_index: 1, model: A100}
+      - {physical_index: 2, model: A100}
+```
+
+**3. Check**
+
+```bash
+gpuq doctor          # config, daemon, GPUs, systemd, agent blocks
+gpuq                 # quickstart + live state
+```
+
+**4. Point your agents at it.** In each research project:
+
+```bash
+gpuq agent-setup     # inserts a marked gpuq block into CLAUDE.md / AGENTS.md
+```
+
+The block tells agents to submit through gpuq and to read `gpuq help agents` for the full policy. Re-running updates it in place.
+
+## Using it
+
+```bash
+gpuq submit --vram 40G -- python train.py --lr 1e-4           # `--` is required
+gpuq submit --gpus 2 --vram 60G -- torchrun --nproc_per_node=2 train.py   # --vram is per GPU
+gpuq submit --vram auto --name exp-01 -- python train.py      # reuse the measured peak of exp-01
+gpuq submit --vram 20G --after-ok 12,13 -- python analyze.py  # run after 12 and 13 succeed
+gpuq run --vram 4G -- python smoke.py   # short synchronous check (< 9 min)
+
+gpuq wait 12                            # exit 0 completed, 1 failed/oom/cancelled, 2 timeout
+gpuq show 12 | gpuq logs 12 --tail 50 | gpuq explain 12 | gpuq cancel 12
+gpuq status [--watch] | gpuq queue | gpuq jobs | gpuq history | gpuq profiles
+gpuq help <command> | gpuq help agents | gpuq help --json
+```
+
+Local jobs run with the submitter's environment and working directory, so a bare `python` resolves to the active conda/venv. `CUDA_VISIBLE_DEVICES` is set by gpuq.
+
+**What to pass as `--vram`:** the peak memory the process holds on one GPU, including ~0.5–1G of CUDA context. Programs that preallocate GPU memory at startup hold that amount regardless of model size, so declare the preallocated amount. gpuq reserves `ceil(vram × 1.10)` (`--margin` changes the 10%) and records the observed peak: `gpuq show` prints `peak X / declared Y`, and `--vram auto` reuses it next time.
+
+**OOM:** a job that runs out of memory is retried once automatically with a 1.25× reservation (`--no-retry` turns this off). After that, `gpuq show` suggests a `gpuq retry ID --vram X`.
+
+Every command supports `--json` (or `GPUQ_OUTPUT=json`). Errors print `error[CODE]: …` and a `hint:` line. Exit codes: 0 ok, 1 job failed, 2 timeout, 3 usage, 4 not found, 5 daemon unavailable.
+
+## Configuration
+
+`~/.config/gpuq/config.yaml` (or `$GPUQ_CONFIG`). The full annotated example with every default is [`configs/example.yaml`](configs/example.yaml).
+
+**The daemon re-reads the file a few seconds after you save it; no restart.** Adding a GPU index (say, borrowing a labmate's idle GPU) makes it usable at once. Removing one stops new placements there; jobs already on it run to the end. An invalid edit is ignored, the previous config stays in effect, and `gpuq doctor` reports the error. Only `storage` paths need a restart.
+
+- **`hosts`**: the allowlist. An optional `uuid` per GPU (`nvidia-smi --query-gpu=index,uuid --format=csv`) pins it: if the index ever points at a different card, that GPU is disabled.
+- **SSH hosts**: add the host, then install the agent on it (needs `python3` and key-based ssh):
+
+  ```yaml
+  hosts:
+    workstation:
+      type: ssh
+      hostname: workstation          # anything `ssh` accepts, incl. ~/.ssh/config aliases
+      safety_buffer_mib: 1024
+      gpus:
+        - {physical_index: 0, model: RTX5090}
+  ```
+  ```bash
+  gpuq remote-install workstation    # copies the agent to ~/.local/share/gpuq/agent/ there
+  ```
+- **`projects`**: local hosts are open to every project; **an SSH host only to projects that enable it**, with their remote paths. Code and data are not synced and results stay on the remote host:
+
+  ```yaml
+  projects:
+    protein-research:                # project = git repo name of the submitting cwd
+      workstation: {enabled: true, working_directory: /home/me/protein,
+                    python: /home/me/miniconda3/envs/research/bin/python}
+  ```
+
+  For remote jobs a leading `python`/`python3` is replaced by the project's `python`, the cwd is mapped to `working_directory`, and only experiment-related env vars are forwarded (`HF_*`, `WANDB_*`, `TORCH*`, `NCCL_*`, secrets, …), never `PATH`, `HOME` or `CONDA_*`.
+- **`scheduler`**: `placement_policy` (`unified_pool` | `local_first`), drain threshold (6h), start stagger, poll intervals.
+- **`memory`**: reservation margin, OOM retry policy, OOM stderr patterns.
+- **`storage`**: database, job dirs, socket. Finished jobs and their logs are deleted after 30 days; VRAM profiles are kept.
 
 ## How it works
 
 ```text
-gpuq CLI ──Unix socket──▶ daemon ──▶ scheduler (CP-SAT knapsack, BFD fallback)
+gpuq CLI ──Unix socket──▶ daemon ──▶ scheduler (CP-SAT knapsack, best-fit fallback)
                              │
-                             ├─ NVML (local GPUs 1,2)      ├─ shim per job (local)
-                             └─ gpuq-agent over SSH ───────┴─ shim per job (rtx5090)
+                             ├─ NVML (local GPUs)          ├─ shim per job (local)
+                             └─ gpuq-agent over SSH ───────┴─ shim per job (remote)
 ```
 
-- **Reservations:** each job reserves `ceil(peak × (1 + margin))` MiB per GPU (default margin 0.10). A GPU's *effective free* is its NVML free memory minus the unused part of reservations minus a per-host safety buffer. Jobs are placed only where they fit. Many jobs may share one GPU.
-- **Placement:** maximizes the total estimated VRAM placed. Backfill is built in: a big job at the head of the queue does not block small ones. A job waiting **6h** (or submitted with `--urgent`) gets GPUs *drained* for it. On a given GPU, job startups are staggered so jobs that measure free memory while starting do not collide.
-- **Jobs survive daemon restarts:** each job runs under a detached shim that records its exit code. The daemon reconciles on startup. A reservation is released only on definite evidence that the job is gone.
-- **Never:** kills other users' processes, preempts or moves running jobs, or changes batch size, model or precision.
-
-## Install
-
-```bash
-uv tool install gpuq-schedule             # or: pipx install gpuq-schedule / pip install gpuq-schedule
-# not on PyPI yet? uv tool install git+https://github.com/jinzer0/gpuq
-gpuq doctor                               # checks config, daemon, GPUs, agent blocks
-
-# each SSH host: copies the stdlib-only agent to ~/.local/share/gpuq/agent/ (needs python3 there)
-gpuq remote-install rtx5090
-```
-
-The PyPI package is `gpuq-schedule`; the command is `gpuq`. Linux with NVIDIA drivers and Python >= 3.11 (uv fetches one if needed). Prefer `uv tool`/`pipx`: an unrelated PyPI package also named `gpuq` uses the same module name. Upgrade with `uv tool upgrade gpuq-schedule`, then `gpuq daemon stop` (jobs keep running) and re-run `gpuq remote-install` for each SSH host.
-
-Development: `git clone https://github.com/jinzer0/gpuq && cd gpuq && uv sync && uv run pytest`.
-
-There is no systemd unit to install. The daemon starts automatically on the first command that needs it (`submit`, `run`, `wait` …), or manually with `gpuq daemon start`. On Linux with a systemd user manager it is started as a transient user service (`systemd-run --user`, nothing installed), so it keeps running after the terminal or agent session that started it ends (session managers kill their whole process tree, which `setsid` does not escape); without one it falls back to a plain detached process and `gpuq doctor` warns. `GPUQ_SYSTEMD=0` disables this. Keep `loginctl enable-linger` on so it also survives logout. For start at boot, add a user crontab entry: `@reboot $HOME/.local/bin/gpuq daemon start`.
-
-## Configure
-
-`~/.config/gpuq/config.yaml` (template: [`configs/example.yaml`](configs/example.yaml); gpuq has no built-in hosts, so list the GPU indices it may use; env `GPUQ_CONFIG` overrides the path). The daemon re-reads the file within a few seconds of an edit; no restart needed. Adding a GPU index (e.g. borrowing a labmate's idle GPU) makes it usable at once; removing one stops new placements there while jobs already on it run to the end. An invalid edit is ignored (the previous config stays in effect) and reported by `gpuq doctor`. Only `storage` paths need a restart (`gpuq daemon stop`; running jobs keep running either way).
-
-- `hosts`: the allowlist of GPU indices. An optional `uuid` per GPU pins it: a mismatch disables that GPU.
-- `projects`: local hosts are allowed for every project. **SSH hosts only when enabled per project**, with remote paths. There is no code or data sync, and results stay on the remote host:
-
-  ```yaml
-  projects:
-    protein-research:
-      local:   {working_directory: /home/me/protein}
-      rtx5090: {enabled: true, working_directory: /home/<remote-user>/protein,
-                python: /home/<remote-user>/miniconda3/envs/research/bin/python}
-  ```
-
-  For remote jobs, a leading `python`/`python3` in the command is replaced by the project's remote `python`. The cwd is mapped from the local to the remote `working_directory`. Only experiment-related env vars are forwarded (`HF_*`, `WANDB_*`, `TORCH*`, `NCCL_*`, secrets …), never `PATH`, `HOME` or `CONDA_*`.
-- `scheduler`: `placement_policy` (`unified_pool` | `local_first`), drain threshold, stagger timings, poll intervals.
-- `memory`: margin, OOM retry policy (default: 1 automatic retry at ×1.25 reservation), OOM stderr patterns.
-- `storage`: DB, job dirs, socket, retention (finished jobs and their logs are deleted after 30 days; VRAM profiles are kept).
-
-## Use
-
-```bash
-gpuq                                   # agent quickstart + live state (start here)
-gpuq submit --vram 40G -- python train.py --lr 1e-4
-gpuq submit --gpus 2 --vram 60G -- torchrun --nproc_per_node=2 train.py   # --vram is per GPU
-gpuq submit --vram auto --name exp-01 -- python train.py   # reuse the measured peak of exp-01
-gpuq submit --vram 20G --after-ok 12,13 -- python analyze.py
-gpuq wait 12                           # exit 0 completed, 1 failed/oom/cancelled, 2 timeout
-gpuq logs 12 --tail 50 | gpuq show 12 | gpuq explain 12 | gpuq cancel 12
-gpuq run --vram 4G -- python smoke.py  # short synchronous check (< 9 min)
-gpuq status [--watch] | gpuq queue | gpuq jobs | gpuq history | gpuq profiles
-gpuq help <command> | gpuq help --json | gpuq help agents
-```
-
-Every command supports `--json` (or `GPUQ_OUTPUT=json`). Errors print `error[CODE]: …` plus a `hint:` line. Exit codes: 0 ok, 1 job failed, 2 timeout, 3 usage, 4 not found, 5 daemon unavailable.
-
-**`--vram`** is what the process actually holds on the GPU at its peak. Programs that preallocate GPU memory at startup hold that amount regardless of model size, so declare the preallocated amount. After each job, `gpuq show` prints `peak X / declared Y`.
-
-## AI coding agents
-
-Run `gpuq agent-setup` in each research project. It inserts a short marked block into `CLAUDE.md` / `AGENTS.md` that points agents to `gpuq` and `gpuq help agents` (the full policy). Re-running updates the block in place; `gpuq doctor` reports outdated blocks. Agents should run `gpuq wait <ID>` in the background (Claude Code: `run_in_background`) instead of polling.
+- **Effective free** of a GPU = NVML free memory − the not-yet-used part of gpuq's reservations − the host's safety buffer. A job is placed only where its reservation fits; the placement maximizes the total VRAM placed.
+- **Startup stagger:** on one GPU, a new job starts only after the previous one's memory has settled, so programs that size themselves from free memory at startup do not collide.
+- **Recovery:** after a daemon restart, every active job is reconciled from its shim's records before anything new is placed. A reservation is released only on definite evidence that the job is gone (a reboot is detected by boot id).
+- **Daemon lifetime:** the daemon starts on the first command that needs it (or `gpuq daemon start`). With a systemd user manager it runs as a transient user service (`systemd-run --user`, nothing installed), so it survives the end of the terminal or agent session that started it. Agent launchers kill their whole process tree on exit, which `setsid` does not escape. Without systemd it falls back to a plain detached process and `gpuq doctor` warns. Keep `loginctl enable-linger` on to survive logout. `GPUQ_SYSTEMD=0` disables the service.
 
 ## Troubleshooting
 
 | Symptom | What to do |
 |---|---|
 | `error[DAEMON_UNAVAILABLE]` | `gpuq daemon start`; see `~/.local/share/gpuq/daemon.log`. |
-| Job stays PENDING | `gpuq explain ID` shows the per-GPU shortfall, drain state and dependency status. |
-| GPU shows `UNAVAILABLE` | NVML query failed or a pinned UUID changed: nothing new is placed there. Check `gpuq doctor`. |
-| rtx5090 `UNAVAILABLE` | SSH or agent problem; remote jobs keep running and keep their reservations. Re-run `gpuq remote-install rtx5090` after upgrading gpuq. |
+| Job stays PENDING | `gpuq explain ID`: per-GPU shortfall, drain state, dependencies. |
+| GPU shows `UNAVAILABLE` | NVML query failed or a pinned UUID changed; nothing new is placed there. `gpuq doctor`. |
+| SSH host `UNAVAILABLE` | SSH or agent problem. Remote jobs keep running and keep their reservations. Check `ssh -o BatchMode=yes HOST true`; re-run `gpuq remote-install HOST` after upgrading gpuq. |
 | Job flagged `state_uncertain` / `host_unreachable` | Its state could not be verified. The reservation is held until evidence arrives; nothing is killed. |
-| OOM | The job is retried once automatically with ×1.25 reservation (unless `--no-retry`). Then `gpuq show ID` shows the observed peak and a suggested `gpuq retry ID --vram X`. |
-| Jobs and daemon after a reboot | Jobs died with the machine. The daemon detects the new boot id, marks them FAILED and releases their reservations. |
+| After a reboot | Jobs died with the machine. The daemon sees the new boot id, marks them FAILED and releases their reservations. |
+
+Upgrading: `uv tool upgrade gpuq-schedule` (or reinstall from git), then `gpuq daemon stop` (running jobs keep running; the next command starts the new daemon) and `gpuq remote-install HOST` for each SSH host.
 
 ## Development
 
 ```bash
-uv run pytest                      # unit + integration + simulation (no GPU, no SSH)
+git clone https://github.com/jinzer0/gpuq && cd gpuq
+uv sync
+uv run pytest                                   # unit + integration + simulation; no GPU, no SSH
 uv run ruff check src tests && uv run ruff format src tests
 ```
 
-Tests never touch real GPUs, SSH or `~/.local/share/gpuq`. See [`CLAUDE.md`](CLAUDE.md).
+Tests use fakes and temporary directories; they never touch real GPUs, SSH or `~/.local/share/gpuq`. Design documents (in Korean): [`docs/PLAN-1.md`](docs/PLAN-1.md) (spec), [`docs/IMPL-PLAN.md`](docs/IMPL-PLAN.md) (implementation notes), [`docs/contracts.md`](docs/contracts.md) (component contracts). Contributor notes: [`CLAUDE.md`](CLAUDE.md).
 
 ## License
 
