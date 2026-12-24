@@ -1209,14 +1209,18 @@ def remote_install(
 @app.command("agent-setup")
 def agent_setup_cmd(
     ctx: typer.Context,
-    claude: Annotated[bool, typer.Option("--claude", help="only CLAUDE.md")] = False,
-    agents: Annotated[bool, typer.Option("--agents", help="only AGENTS.md")] = False,
+    agent: Annotated[
+        str | None,
+        typer.Argument(
+            help="claude (CLAUDE.md), codex (AGENTS.md) or all; omit to refresh existing blocks"
+        ),
+    ] = None,
     json_: JsonOpt = False,
 ) -> None:
-    """Add/update the gpuq block in this project's CLAUDE.md / AGENTS.md (idempotent)."""
+    """Add/update the gpuq block in CLAUDE.md (claude) and/or AGENTS.md (codex), idempotent."""
     state = _state(ctx)
     root = agent_setup.project_root()
-    results = agent_setup.setup(root, claude=claude, agents=agents)
+    results = agent_setup.setup(root, agent)
     data = {
         "root": str(root),
         "block_version": agent_setup.BLOCK_VERSION,

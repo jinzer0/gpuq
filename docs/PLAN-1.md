@@ -553,7 +553,7 @@ Agent가 "왜 안 도는지" 확인하려고 반복 조회하지 않도록 한�
 ### 13A.7 프로젝트 연동 도구
 
 - **연동 방식은 CLAUDE.md / AGENTS.md 블록으로 통일한다.** Claude Code와 ARIS 등 다른 Agent 모두 같은 방식으로 적용된다.
-- `gpuq agent-setup`: 현재 프로젝트의 CLAUDE.md와 AGENTS.md(있는 파일, 없으면 CLAUDE.md 생성)에 마커(`<!-- gpuq:begin -->` ~ `<!-- gpuq:end -->`)로 감싼 짧은 블록을 추가하거나 갱신한다. 명시적으로 실행했을 때만 파일을 수정하며, 여러 번 실행해도 결과가 같다(멱등). `--claude`/`--agents`로 대상을 한정할 수 있다.
+- `gpuq agent-setup`: 현재 프로젝트의 CLAUDE.md와 AGENTS.md(있는 파일, 없으면 CLAUDE.md 생성)에 마커(`<!-- gpuq:begin -->` ~ `<!-- gpuq:end -->`)로 감싼 짧은 블록을 추가하거나 갱신한다. 명시적으로 실행했을 때만 파일을 수정하며, 여러 번 실행해도 결과가 같다(멱등). `--claude`/`--agents`로 대상을 한정할 수 있다. (부록 B: 대상 선택 방식으로 변경)
 - 블록은 5줄 내외로 유지하고 상세는 `gpuq help agents`를 가리킨다(§19). gpuq 버전이 올라가 블록 내용이 바뀌면 `gpuq doctor`가 오래된 블록을 알려준다.
 
 ---
@@ -930,3 +930,4 @@ Profiling Run과 유사 실험 추정, 단계별 VRAM 프로파일링, 동적 �
 | GPU UUID | 로컬 GPU의 `uuid`를 필수에서 선택으로 바꾼다. Allowlist는 nvidia-smi index 목록이고, `uuid`를 적은 GPU만 index↔UUID를 검증한다(불일치 시 사용 중단). 사용자가 자기 GPU 번호를 알고 있으므로 UUID 복사 부담을 없앤다(§3 UUID 기준 문구를 대체) |
 | 설정 반영 | 데몬이 설정 파일을 2초마다 확인해 바뀌면 다시 읽는다(재시작 불필요). GPU/Host 추가는 바로 배치 대상이 되고, 제거하면 새 배치만 멈추며 이미 실행 중인 작업은 끝까지 추적한다. 잘못된 파일이면 이전 설정을 유지하고 `gpuq doctor`가 오류로 알린다. `storage` 경로만 재시작해야 반영된다 |
 | 데몬 수명 | 자동 시작 시 `systemd-run --user --collect --service-type=exec -p KillMode=process -p OOMPolicy=continue -p TasksMax=infinity`로 데몬을 transient user service(`gpuq-daemon-<rand>.service`)로 띄운다. 설치하는 unit 파일은 없다. setsid나 `--scope`로는 부족하다: Agent 실행기(orca-provider-exec)가 subreaper로서 세션 종료 시 자기 프로세스 트리 전체를 죽이기 때문이다(2026-12-21 scope 방식 데몬이 그렇게 죽음). service는 systemd가 fork하므로 트리 밖이다. flock은 데몬이 직접 잡는다(시작한 쪽이 놓을 때까지 최대 15초 대기). `KillMode=process`라 데몬을 멈춰도 작업은 계속된다. systemd를 쓸 수 없으면 기존 분리 실행으로 돌아가고 `gpuq doctor`가 경고한다. linger는 확인만 한다. `GPUQ_SYSTEMD=0`으로 끈다 |
+| agent-setup 대상 | `gpuq agent-setup claude`(CLAUDE.md) / `codex`(AGENTS.md) / `all`(둘 다)로 대상을 고른다. 인자 없이 실행하면 이미 gpuq 블록이 있는 파일만 갱신하고, 블록이 있는 파일이 없으면 사용법 오류(종료 코드 3)로 선택을 요구한다. `--claude`/`--agents`는 없앴다. 실제 시험에서 기본 동작이 CLAUDE.md만 만들어 Codex 프로젝트에 따로 `--agents`가 필요했던 것이 계기 |

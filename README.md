@@ -17,7 +17,7 @@ $ gpuq wait 12          # agents run this in the background; exit 0 ok, 1 failed
 ```
 
 - **Packs by VRAM, not by GPU.** Small jobs share a GPU; a large job waiting at the head of the queue does not block small ones (backfill). A job waiting 6h gets GPUs drained for it.
-- **Built for agents.** `gpuq` alone prints a quickstart with the live GPU state. Every command has `--json`, errors carry a code and a `hint:`, and exit codes are stable. `gpuq agent-setup` adds a short pointer block to `CLAUDE.md` / `AGENTS.md`.
+- **Built for agents.** `gpuq` alone prints a quickstart with the live GPU state. Every command has `--json`, errors carry a code and a `hint:`, and exit codes are stable. `gpuq agent-setup claude|codex` adds a short pointer block to `CLAUDE.md` / `AGENTS.md`.
 - **Safe on a shared machine.** It only ever uses the GPU indices you list. It never kills other users' processes, never preempts or moves a running job, and never changes your batch size, model or precision. Memory used by anyone else is subtracted from what it places.
 - **Local and SSH hosts.** A GPU on another machine is driven through a small stdlib-only agent over SSH; nothing else is installed there.
 - **Jobs outlive the daemon.** Each job runs under its own detached shim that records the exit code; restarting or upgrading gpuq never stops an experiment.
@@ -57,10 +57,12 @@ gpuq                 # quickstart + live state
 **4. Point your agents at it.** In each research project:
 
 ```bash
-gpuq agent-setup     # inserts a marked gpuq block into CLAUDE.md / AGENTS.md
+gpuq agent-setup claude   # Claude Code: marked gpuq block in CLAUDE.md
+gpuq agent-setup codex    # Codex (and other AGENTS.md readers): AGENTS.md
+gpuq agent-setup all      # both
 ```
 
-The block tells agents to submit through gpuq and to read `gpuq help agents` for the full policy. Re-running updates it in place.
+The block tells agents to submit through gpuq and to read `gpuq help agents` for the full policy. After upgrading gpuq, `gpuq agent-setup` with no argument refreshes the blocks that are already there.
 
 ## Using it
 

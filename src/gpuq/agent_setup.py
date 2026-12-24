@@ -19,7 +19,7 @@ from gpuq.contracts.errors import ErrorCode, GpuqError
 BLOCK_VERSION = 1
 BEGIN_RE = re.compile(r"<!--\s*gpuq:begin(?:\s+v(\d+))?\s*-->")
 END_RE = re.compile(r"<!--\s*gpuq:end\s*-->")
-FILES = {"claude": "CLAUDE.md", "agents": "AGENTS.md"}
+FILES = {"claude": "CLAUDE.md", "codex": "AGENTS.md"}
 
 _BODY = """\
 ## GPU jobs
@@ -96,22 +96,39 @@ class FileResult:
         return {"path": self.path, "action": self.action}
 
 
-def targets(root: Path, claude: bool, agents: bool) -> list[Path]:
-    """Files to maintain: explicit flags win; otherwise existing files, else CLAUDE.md."""
-    if claude or agents:
-        picked = []
-        if claude:
-            picked.append(root / FILES["claude"])
-        if agents:
-            picked.append(root / FILES["agents"])
-        return picked
-    existing = [root / n for n in FILES.values() if (root / n).exists()]
-    return existing or [root / FILES["claude"]]
+AGENTS = {"claude": ["CLAUDE.md"], "codex": ["AGENTS.md"], "all": ["CLAUDE.md", "AGENTS.md"]}
+CHOICES = " | ".join(AGENTS)
 
 
-def setup(root: Path, *, claude: bool = False, agents: bool = False) -> list[FileResult]:
+def _has_block(path: Path) -> bool:
+    return path.exists() and find_block(path.read_text(encoding="utf-8")) is not None
+
+
+def targets(root: Path, agent: str | None) -> list[Path]:
+    """Files for ``agent`` (claude -> CLAUDE.md, codex -> AGENTS.md, all -> both). Without one,
+    refresh the files that already have a gpuq block; nothing to refresh is a usage error."""
+    if agent is not None:
+        names = AGENTS.get(agent.lower())
+        if names is None:
+            raise GpuqError(
+                ErrorCode.USAGE,
+                f"unknown agent {agent!r}",
+                hint=f"choose one: gpuq agent-setup {CHOICES}",
+            )
+        return [root / n for n in names]
+    existing = [root / n for n in FILES.values() if _has_block(root / n)]
+    if not existing:
+        raise GpuqError(
+            ErrorCode.USAGE,
+            f"choose which agent's file gets the gpuq block (none has one yet in {root})",
+            hint=f"gpuq agent-setup {CHOICES}   (claude: CLAUDE.md, codex: AGENTS.md)",
+        )
+    return existing
+
+
+def setup(root: Path, agent: str | None = None) -> list[FileResult]:
     results = []
-    for path in targets(root, claude, agents):
+    for path in targets(root, agent):
         if path.exists():
             old = path.read_text(encoding="utf-8")
             new = apply_block(old)
@@ -137,7 +154,7 @@ def check(root: Path) -> list[dict[str, str]]:
                 "name": "agent-block",
                 "level": "warn",
                 "message": f"no CLAUDE.md or AGENTS.md in {root}",
-                "hint": "run: gpuq agent-setup",
+                "hint": f"run: gpuq agent-setup {CHOICES}",
             }
         )
         return checks
@@ -164,13 +181,15 @@ def check(root: Path) -> list[dict[str, str]]:
                 }
             )
         else:
-            msg = "gpuq block is missing" if st == "missing" else "gpuq block is outdated"
+            missing = st == "missing"
+            agent = "claude" if path.name == FILES["claude"] else "codex"
+            cmd = f"gpuq agent-setup {agent}" if missing else "gpuq agent-setup"
             checks.append(
                 {
                     "name": f"agent-block:{path.name}",
                     "level": "warn",
-                    "message": msg,
-                    "hint": f"run: gpuq agent-setup  (in {root})",
+                    "message": "gpuq block is missing" if missing else "gpuq block is outdated",
+                    "hint": f"run: {cmd}  (in {root})",
                 }
             )
     return checks

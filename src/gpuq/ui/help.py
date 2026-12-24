@@ -225,7 +225,12 @@ COMMAND_DOCS: dict[str, dict[str, Any]] = {
         ],
     },
     "agent-setup": {
-        "examples": ["gpuq agent-setup", "gpuq agent-setup --claude", "gpuq agent-setup --agents"],
+        "examples": [
+            "gpuq agent-setup claude   # CLAUDE.md (Claude Code)",
+            "gpuq agent-setup codex    # AGENTS.md (Codex and other AGENTS.md readers)",
+            "gpuq agent-setup all      # both",
+            "gpuq agent-setup          # refresh existing blocks after upgrading gpuq",
+        ],
         "common_mistakes": [
             "run it from inside the project (git root); it edits CLAUDE.md/AGENTS.md there"
         ],
